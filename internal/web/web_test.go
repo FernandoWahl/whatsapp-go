@@ -1,21 +1,43 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/FernandoWahl/whatsapp-go/internal/store"
 )
 
-func TestSessionSignAndValidate(t *testing.T) {
-	w := &Web{key: []byte("0123456789abcdef0123456789abcdef")}
+func newWeb(t *testing.T, issuer string) *Web {
+	t.Helper()
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return &Web{db: db, issuer: issuer}
+}
 
-	valid := w.sign(time.Now().Add(time.Hour).Unix())
+func (web *Web) mustSign(t *testing.T, exp time.Time) string {
+	t.Helper()
+	v, err := web.sign(exp.Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestSessionSignAndValidate(t *testing.T) {
+	w := newWeb(t, "")
+
+	valid := w.mustSign(t, time.Now().Add(time.Hour))
 	if !w.validSession(valid) {
 		t.Fatal("sessão válida deveria passar")
 	}
 
-	expired := w.sign(time.Now().Add(-time.Minute).Unix())
+	expired := w.mustSign(t, time.Now().Add(-time.Minute))
 	if w.validSession(expired) {
 		t.Fatal("sessão expirada não deveria passar")
 	}
@@ -36,17 +58,18 @@ func TestSessionSignAndValidate(t *testing.T) {
 	}
 
 	// A different key must reject a cookie signed with ours.
-	other := &Web{key: []byte("ffffffffffffffffffffffffffffffff")}
-	if other.validSession(valid) {
+	if newWeb(t, "").validSession(valid) {
 		t.Fatal("chave diferente não deveria validar")
 	}
 }
 
 func TestCookieIsProtected(t *testing.T) {
 	for issuer, secure := range map[string]bool{"https://wa.example.com": true, "http://localhost:9200": false} {
-		web := &Web{key: []byte("0123456789abcdef0123456789abcdef"), issuer: issuer}
+		web := newWeb(t, issuer)
 		in, out := httptest.NewRecorder(), httptest.NewRecorder()
-		web.setSession(in)
+		if err := web.setSession(in); err != nil {
+			t.Fatal(err)
+		}
 		web.logout(out, httptest.NewRequest("GET", "/logout", nil))
 		for _, r := range []*httptest.ResponseRecorder{in, out} {
 			if c := r.Result().Cookies()[0]; !c.HttpOnly || c.Secure != secure || c.SameSite != http.SameSiteLaxMode {
@@ -56,5 +79,31 @@ func TestCookieIsProtected(t *testing.T) {
 		if c := out.Result().Cookies()[0]; c.Value != "" || c.Expires.After(time.Now()) {
 			t.Errorf("sair deveria apagar o cookie: %v", c)
 		}
+	}
+}
+
+func TestLogoutKillsCopiedCookie(t *testing.T) {
+	web := newWeb(t, "")
+	in, dev := httptest.NewRecorder(), httptest.NewRecorder()
+	if err := errors.Join(web.setSession(in), web.setDevice(dev)); err != nil {
+		t.Fatal(err)
+	}
+	copied := httptest.NewRequest("GET", "/", nil)
+	copied.AddCookie(in.Result().Cookies()[0])
+	copied.AddCookie(dev.Result().Cookies()[0])
+
+	web.logout(httptest.NewRecorder(), httptest.NewRequest("GET", "/logout", nil))
+	if !web.LoggedIn(copied) {
+		t.Fatal("quem não tem sessão não pode encerrar a do dono")
+	}
+	web.logout(httptest.NewRecorder(), copied)
+	if web.LoggedIn(copied) {
+		t.Fatal("cookie copiado ainda vale depois de sair")
+	}
+	if !web.KnownDevice(copied) {
+		t.Fatal("sair não deveria esquecer o navegador")
+	}
+	if web.KnownDevice(httptest.NewRequest("GET", "/", nil)) {
+		t.Fatal("navegador novo tratado como conhecido")
 	}
 }

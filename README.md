@@ -88,11 +88,10 @@ O conjunto é escolhido na **Visão geral**.
 | `WHISPER_MODEL` | `small` | Modelo do Whisper (no transcritor) |
 | `AGY_MODEL` | `gemini-4-neon-low` | Modelo do Google (no transcritor) |
 
-Esqueceu a senha? Rode o comando, digite a nova e tecle Enter (ela aparece na tela). Depois, reinicie o serviço:
+Esqueceu a senha? Rode o comando, digite a nova e tecle Enter (ela aparece na tela). Isso também encerra as sessões e corta os aplicativos autorizados e o token fixo, que precisam ser conectados de novo:
 
 ```sh
 docker compose exec whatsapp-go /whatsapp-go set-password
-docker compose restart whatsapp-go
 ```
 
 ## Seus dados

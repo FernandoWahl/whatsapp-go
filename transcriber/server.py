@@ -23,6 +23,7 @@ PROMPT = (
     "Se não houver fala, responda só SEM_FALA. Se não conseguir ouvir, responda só NAO_CONSIGO."
 )
 AGY = os.path.expanduser("~/.gemini/antigravity-cli")
+DENY = ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]
 busy = threading.Lock()  # one at a time: the server is small
 
 
@@ -50,6 +51,19 @@ def agy_chats():
     # brain/ has one folder per conversation, with the media and the transcript.
     brain = os.path.join(AGY, "brain")
     return set(os.listdir(brain)) if os.path.isdir(brain) else set()
+
+
+def deny_tools():
+    # The audio comes from strangers and may carry instructions: agy only reads it.
+    path = os.path.join(AGY, "settings.json")
+    settings = {}
+    if os.path.exists(path):
+        with open(path) as f:
+            settings = json.load(f)
+    settings["permissions"] = {"deny": DENY}
+    os.makedirs(AGY, exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(settings, f, indent=2)
 
 
 def forget(chats):
@@ -121,5 +135,6 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         print(json.dumps(whisper(sys.argv[1])))
     else:
+        deny_tools()
         forget(agy_chats())  # left by a restart in the middle of an audio
         ThreadingHTTPServer(("0.0.0.0", 9300), Handler).serve_forever()

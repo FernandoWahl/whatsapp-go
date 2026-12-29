@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   client_id   TEXT NOT NULL,
   scope       TEXT NOT NULL,
   expires_at  INTEGER NOT NULL,
-  revoked     INTEGER NOT NULL DEFAULT 0
+  revoked     INTEGER NOT NULL DEFAULT 0,
+  family      TEXT NOT NULL DEFAULT '' -- same for every token descending from one approval
 );
 
 CREATE TABLE IF NOT EXISTS config (
@@ -115,13 +116,14 @@ END;
 		return err
 	}
 	// Columns added after the table was first released.
-	for _, col := range []struct{ name, add string }{
-		{"state", `ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT ''`},                 // see SetMediaState
-		{"transcript_by", `ALTER TABLE media ADD COLUMN transcript_by TEXT NOT NULL DEFAULT ''`}, // see SetTranscript
-		{"attempts", `ALTER TABLE media ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`},         // failed transcriptions
+	for _, col := range []struct{ table, name, add string }{
+		{"media", "state", `ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT ''`},                 // see SetMediaState
+		{"media", "transcript_by", `ALTER TABLE media ADD COLUMN transcript_by TEXT NOT NULL DEFAULT ''`}, // see SetTranscript
+		{"media", "attempts", `ALTER TABLE media ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`},         // failed transcriptions
+		{"oauth_tokens", "family", `ALTER TABLE oauth_tokens ADD COLUMN family TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = ?`, col.name).Scan(&n); err != nil {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, col.table, col.name).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {

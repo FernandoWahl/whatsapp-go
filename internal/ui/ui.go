@@ -43,6 +43,7 @@ input[type=password],input[type=search]{width:100%;height:46px;padding:0 14px;fo
 .pair{display:flex;gap:12px}.pair .btn{margin:0}
 .sm{height:44px;padding:0 16px;font-size:13.5px;font-weight:600;font-family:inherit;color:var(--ink);background:#fff;border:1px solid var(--field);border-radius:10px;cursor:pointer;display:inline-flex;align-items:center}
 .sm.bad{color:var(--danger);border-color:#EDD3CF}
+.warn{background:#FDF3DF;color:#7A4B00;font-size:13px;line-height:1.45;padding:11px 13px;border-radius:10px;margin:0 0 18px;overflow-wrap:anywhere}
 .err{background:#FCEDEB;color:var(--danger);font-size:13px;font-weight:500;padding:11px 13px;border-radius:10px;margin:0 0 18px}
 .note{background:rgba(224,165,46,.14);color:#6E4710;font-size:13px;line-height:1.5;padding:12px 14px;border-radius:11px}
 .shell{min-height:100vh;display:flex}

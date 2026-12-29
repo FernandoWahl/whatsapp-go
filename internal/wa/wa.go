@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -73,6 +74,7 @@ func New(db *store.DB) (*WA, error) {
 
 func (w *WA) newClient(device *waStore.Device) *whatsmeow.Client {
 	c := whatsmeow.NewClient(device, waLog.Stdout("WA", "INFO", true))
+	c.SetMediaHTTPClient(&http.Client{Transport: cappedMedia{http.DefaultTransport.(*http.Transport).Clone()}})
 	c.EmitAppStateEventsOnFullSync = true // favorites only arrive as app state
 	c.AddEventHandler(w.handleEvent)
 	return c

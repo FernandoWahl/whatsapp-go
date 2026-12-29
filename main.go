@@ -66,12 +66,9 @@ func main() {
 		log.Printf("whatsapp start (segue servindo p/ parear): %v", err)
 	}
 
-	webUI, err := web.New(db, ow, waClient, oa, issuer)
-	if err != nil {
-		log.Fatalf("web: %v", err)
-	}
-
+	webUI := web.New(db, ow, waClient, oa, issuer)
 	oa.LoggedIn = webUI.LoggedIn
+	oa.KnownDevice = webUI.KnownDevice
 
 	mux := http.NewServeMux()
 	oa.Routes(mux) // /authorize, /token, /register, /.well-known/*, /revoke
@@ -114,7 +111,7 @@ func setPassword(db *store.DB) {
 	if err := owner.New(db).Reset(strings.TrimRight(line, "\r\n")); err != nil {
 		log.Fatalf("redefinir a senha: %v", err)
 	}
-	log.Print("senha redefinida; reinicie o serviço para encerrar as sessões abertas")
+	log.Print("senha redefinida; sessões, aplicativos autorizados e o token fixo foram cortados")
 }
 
 func env(key, def string) string {

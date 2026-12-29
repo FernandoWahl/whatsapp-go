@@ -3,6 +3,22 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.4.3 - 2026-12-29
+
+Security release; upgrading is recommended.
+
+- Media downloads stop at the size limit whatever size the sender declares
+- The consent screen warns when a site has no access yet, and redirect
+  addresses with look-alike letters or embedded user names are refused
+- `set-password` now also cuts authorized applications and the fixed token, and
+  needs no restart. **Applications must be connected again after it**
+- Signing out ends every open session
+- Strangers guessing passwords no longer lock out a browser that has signed in before
+- OAuth: client secrets are checked (`client_secret_post` or `client_secret_basic`),
+  and reusing a code or refresh token revokes the tokens that came from it
+- Only the 100 latest applications that were never approved are kept
+- The Antigravity CLI may no longer run commands, write files or open addresses
+
 ## 0.4.2 - 2026-12-29
 
 - The service no longer runs as root. When upgrading, give it the existing data

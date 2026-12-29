@@ -18,8 +18,10 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +34,10 @@ const (
 	codeTTL    = 5 * time.Minute
 	accessTTL  = time.Hour
 	refreshTTL = 30 * 24 * time.Hour
+
+	replayGrace = time.Minute // an old token repeated this soon is a retry, not a theft
+	maxPending  = 100         // applications registered and never approved
+	maxNameLen  = 60
 )
 
 // AllowedScopes are the only scopes this server understands.
@@ -45,11 +51,14 @@ type Server struct {
 	// LoggedIn reports whether the request carries an owner session, which
 	// spares the password on the consent screen.
 	LoggedIn func(*http.Request) bool
+
+	// KnownDevice reports whether the browser has signed in before.
+	KnownDevice func(*http.Request) bool
 }
 
 func NewServer(db *store.DB, ow *owner.Owner, issuer string) *Server {
-	return &Server{db: db, owner: ow, issuer: strings.TrimRight(issuer, "/"),
-		LoggedIn: func(*http.Request) bool { return false }}
+	no := func(*http.Request) bool { return false }
+	return &Server{db: db, owner: ow, issuer: strings.TrimRight(issuer, "/"), LoggedIn: no, KnownDevice: no}
 }
 
 // Routes registers the OAuth endpoints on mux.
@@ -74,7 +83,7 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 		"response_types_supported":              []string{"code"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post"},
+		"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post", "client_secret_basic"},
 		"scopes_supported":                      AllowedScopes,
 	})
 }
@@ -121,8 +130,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	clientID := "cli_" + randID()
 	authMethod := req.TokenEndpointAuthMethod
-	if authMethod == "" {
-		authMethod = "none"
+	if authMethod != "client_secret_post" && authMethod != "client_secret_basic" {
+		authMethod = "none" // PKCE still protects it; the reply tells the client
 	}
 	var secret, secretHash string
 	if authMethod != "none" {
@@ -136,6 +145,15 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "server_error", "falha ao registrar cliente")
 		return
+	}
+	// Anyone can register, so only the latest never-approved ones are kept.
+	if _, err := s.db.Exec(
+		`DELETE FROM oauth_clients WHERE client_id IN (
+		   SELECT client_id FROM oauth_clients c
+		   WHERE NOT EXISTS (SELECT 1 FROM oauth_tokens t WHERE t.client_id = c.client_id)
+		     AND NOT EXISTS (SELECT 1 FROM oauth_codes o WHERE o.client_id = c.client_id)
+		   ORDER BY rowid DESC LIMIT -1 OFFSET ?)`, maxPending); err != nil {
+		log.Printf("limpar aplicativos nunca aprovados: %v", err)
 	}
 	resp := map[string]any{
 		"client_id":                  clientID,
@@ -250,7 +268,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		if s.LoggedIn(r) {
 			break
 		}
-		ok, err := s.owner.Verify(r.PostForm.Get("password"))
+		ok, err := s.owner.Verify(r.PostForm.Get("password"), s.KnownDevice(r))
 		if errors.Is(err, owner.ErrLocked) {
 			s.renderConsent(w, r, p, false, err.Error())
 			return
@@ -299,7 +317,7 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request) {
 	code := r.PostForm.Get("code")
-	clientID := r.PostForm.Get("client_id")
+	clientID, secret := credentials(r)
 	redirectURI := r.PostForm.Get("redirect_uri")
 	verifier := r.PostForm.Get("code_verifier")
 	if code == "" || verifier == "" {
@@ -309,10 +327,9 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request) {
 
 	var gotClient, gotRedirect, challenge, scope string
 	var expires int64
-	var used int
 	err := s.db.QueryRow(
-		`SELECT client_id, redirect_uri, code_challenge, scope, expires_at, used FROM oauth_codes WHERE code = ?`,
-		sha256hex(code)).Scan(&gotClient, &gotRedirect, &challenge, &scope, &expires, &used)
+		`SELECT client_id, redirect_uri, code_challenge, scope, expires_at FROM oauth_codes WHERE code = ?`,
+		sha256hex(code)).Scan(&gotClient, &gotRedirect, &challenge, &scope, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusBadRequest, "invalid_grant", "código inválido")
 		return
@@ -322,8 +339,15 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Single use: burn it regardless of outcome below.
-	_, _ = s.db.Exec(`UPDATE oauth_codes SET used = 1 WHERE code = ?`, sha256hex(code))
-	if used == 1 || time.Now().Unix() > expires {
+	first, err := s.claim(`UPDATE oauth_codes SET used = 1 WHERE code = ? AND used = 0`, code)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "server_error", "erro interno")
+		return
+	}
+	if !first {
+		s.replayed(sha256hex(code))
+	}
+	if !first || time.Now().Unix() > expires {
 		writeErr(w, http.StatusBadRequest, "invalid_grant", "código expirado ou já usado")
 		return
 	}
@@ -335,7 +359,10 @@ func (s *Server) tokenFromCode(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_grant", "PKCE inválido")
 		return
 	}
-	s.issueTokens(w, clientID, scope)
+	if !s.authenticated(w, clientID, secret) {
+		return
+	}
+	s.issueTokens(w, clientID, scope, sha256hex(code))
 }
 
 func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request) {
@@ -344,12 +371,11 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_request", "refresh_token obrigatório")
 		return
 	}
-	var clientID, scope string
+	var clientID, scope, family string
 	var expires int64
-	var revoked int
 	err := s.db.QueryRow(
-		`SELECT client_id, scope, expires_at, revoked FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'`,
-		sha256hex(refresh)).Scan(&clientID, &scope, &expires, &revoked)
+		`SELECT client_id, scope, expires_at, family FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'`,
+		sha256hex(refresh)).Scan(&clientID, &scope, &expires, &family)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusBadRequest, "invalid_grant", "refresh_token inválido")
 		return
@@ -358,25 +384,96 @@ func (s *Server) tokenFromRefresh(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "server_error", "erro interno")
 		return
 	}
-	if revoked == 1 || time.Now().Unix() > expires {
+	id, secret := credentials(r)
+	if id != "" && id != clientID {
+		writeErr(w, http.StatusBadRequest, "invalid_grant", "refresh_token de outro cliente")
+		return
+	}
+	if !s.authenticated(w, clientID, secret) {
+		return
+	}
+	// Rotate: the old refresh token works only once.
+	first, err := s.claim(`UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ? AND revoked = 0`, refresh)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "server_error", "erro interno")
+		return
+	}
+	if !first {
+		s.replayed(family)
+	}
+	if !first || time.Now().Unix() > expires {
 		writeErr(w, http.StatusBadRequest, "invalid_grant", "refresh_token expirado ou revogado")
 		return
 	}
-	// Rotate: revoke the old refresh token.
-	_, _ = s.db.Exec(`UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?`, sha256hex(refresh))
-	s.issueTokens(w, clientID, scope)
+	s.issueTokens(w, clientID, scope, cmp.Or(family, sha256hex(refresh)))
 }
 
-func (s *Server) issueTokens(w http.ResponseWriter, clientID, scope string) {
+// credentials reads the client id and secret from the Basic header or the form.
+func credentials(r *http.Request) (id, secret string) {
+	if u, p, ok := r.BasicAuth(); ok { // form-encoded inside the header, RFC 6749 2.3.1
+		id, err1 := url.QueryUnescape(u)
+		secret, err2 := url.QueryUnescape(p)
+		if err1 == nil && err2 == nil {
+			return id, secret
+		}
+		return u, p
+	}
+	return r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
+}
+
+// authenticated checks the secret of clients that were given one, and answers
+// the request when it is wrong.
+func (s *Server) authenticated(w http.ResponseWriter, clientID, secret string) bool {
+	var want sql.NullString
+	err := s.db.QueryRow(`SELECT client_secret_hash FROM oauth_clients WHERE client_id = ?`, clientID).Scan(&want)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusInternalServerError, "server_error", "erro interno")
+		return false
+	}
+	if err != nil || want.String != "" && subtle.ConstantTimeCompare([]byte(sha256hex(secret)), []byte(want.String)) != 1 {
+		log.Printf("oauth: segredo do cliente recusado (enviado: %v)", secret != "")
+		w.Header().Set("WWW-Authenticate", `Basic realm="token"`)
+		writeErr(w, http.StatusUnauthorized, "invalid_client", "client_secret ausente ou incorreto")
+		return false
+	}
+	return true
+}
+
+// claim runs an update that only the first use of a code or token can make.
+func (s *Server) claim(update, value string) (bool, error) {
+	res, err := s.db.Exec(update, sha256hex(value))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// replayed handles a second use of a code or refresh token: one of the two
+// users stole it, so everything descending from that approval is revoked.
+func (s *Server) replayed(family string) {
+	if family == "" { // issued before families were recorded
+		return
+	}
+	recent := time.Now().Add(refreshTTL - replayGrace).Unix()
+	_, err := s.db.Exec(
+		`UPDATE oauth_tokens SET revoked = 1 WHERE family = ? AND NOT EXISTS (
+		   SELECT 1 FROM oauth_tokens WHERE family = ? AND kind = 'refresh' AND expires_at > ?)`, family, family, recent)
+	if err != nil {
+		log.Printf("oauth: revogar tokens reutilizados: %v", err)
+	}
+}
+
+func (s *Server) issueTokens(w http.ResponseWriter, clientID, scope, family string) {
 	access := randID()
 	refresh := randID()
 	now := time.Now()
 	_, err1 := s.db.Exec(
-		`INSERT INTO oauth_tokens(token_hash, kind, client_id, scope, expires_at, revoked) VALUES(?,?,?,?,?,0)`,
-		sha256hex(access), "access", clientID, scope, now.Add(accessTTL).Unix())
+		`INSERT INTO oauth_tokens(token_hash, kind, client_id, scope, expires_at, revoked, family) VALUES(?,?,?,?,?,0,?)`,
+		sha256hex(access), "access", clientID, scope, now.Add(accessTTL).Unix(), family)
 	_, err2 := s.db.Exec(
-		`INSERT INTO oauth_tokens(token_hash, kind, client_id, scope, expires_at, revoked) VALUES(?,?,?,?,?,0)`,
-		sha256hex(refresh), "refresh", clientID, scope, now.Add(refreshTTL).Unix())
+		`INSERT INTO oauth_tokens(token_hash, kind, client_id, scope, expires_at, revoked, family) VALUES(?,?,?,?,?,0,?)`,
+		sha256hex(refresh), "refresh", clientID, scope, now.Add(refreshTTL).Unix(), family)
 	if err1 != nil || err2 != nil {
 		writeErr(w, http.StatusInternalServerError, "server_error", "falha ao emitir tokens")
 		return
@@ -537,7 +634,7 @@ func (s *Server) RevokeClient(id string) error {
 // --- helpers -----------------------------------------------------------------
 
 func (s *Server) redirectRegistered(clientID, redirectURI string) bool {
-	if clientID == "" || redirectURI == "" {
+	if clientID == "" || !validRedirect(redirectURI) { // rules may be newer than the registration
 		return false
 	}
 	var urisJSON string
@@ -603,7 +700,12 @@ func verifyPKCE(verifier, challenge string) bool {
 
 func validRedirect(u string) bool {
 	p, err := url.Parse(u)
-	if err != nil {
+	if err != nil || p.User != nil {
+		return false
+	}
+	// A host with other alphabets can look just like a known one on the consent
+	// screen. Real ones arrive as punycode (xn--…), which is easy to tell apart.
+	if strings.ContainsFunc(p.Host, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return false
 	}
 	// https anywhere; http only for loopback (claude.ai uses https).
@@ -705,6 +807,7 @@ type consentData struct {
 	Name     string // chosen by the client itself, so Host is always shown too
 	Host     string
 	Initial  string
+	NewHost  bool // no application of this site has access yet
 	Scopes   []permission
 }
 
@@ -722,6 +825,15 @@ func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, p authPar
 		return
 	}
 	d.Name = cmp.Or(name.String, d.Host)
+	if n := []rune(d.Name); len(n) > maxNameLen { // must not push the rest off the screen
+		d.Name = string(n[:maxNameLen]) + "…"
+	}
+	clients, err := s.Clients()
+	if err != nil {
+		errorPage(w, http.StatusInternalServerError, "Erro interno.")
+		return
+	}
+	d.NewHost = !slices.ContainsFunc(clients, func(c Client) bool { return c.Host == d.Host })
 	d.Initial = strings.ToUpper(string([]rune(d.Name)[:1]))
 	for _, sc := range strings.Fields(p.Scope) {
 		d.Scopes = append(d.Scopes, permissions[sc])
@@ -748,6 +860,7 @@ var consentTmpl = template.Must(template.New("consent").Parse(ui.Doc("Autorizar"
   <h1 style="text-align:center;font-size:22px;line-height:1.25;overflow-wrap:anywhere">Permitir que {{.Name}} acesse seu WhatsApp MCP?</h1>
   <p class="sub" style="margin:10px 0 22px;text-align:center;font-size:13px">{{if .FirstRun}}Primeiro acesso: crie a senha de dono{{else if .LoggedIn}}Conectado como <b>dono</b>{{else}}Confirme com a senha de dono{{end}} · <b>{{.Host}}</b></p>
   {{if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+  {{if .NewHost}}<div class="warn" role="note"><b>{{.Host}}</b> ainda não tem acesso. O nome acima foi escolhido pelo próprio aplicativo: só aprove se o endereço estiver certo e foi você quem começou esta conexão agora.</div>{{end}}
   <div class="perm">{{range .Scopes}}<div>{{.Icon}}<div><b>{{.Label}}</b><div class="d">{{.Detail}}</div></div></div>{{end}}</div>
   <form method="post" action="/authorize">
    <input type="hidden" name="response_type" value="{{.P.ResponseType}}">

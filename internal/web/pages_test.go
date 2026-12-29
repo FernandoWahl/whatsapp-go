@@ -27,10 +27,7 @@ func TestOwnerPages(t *testing.T) {
 	}
 	ow := owner.New(db)
 	oa := oauth.NewServer(db, ow, "http://t.test")
-	web, err := New(db, ow, w, oa, "http://t.test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	web := New(db, ow, w, oa, "http://t.test")
 	mux := http.NewServeMux()
 	web.Routes(mux)
 	mux.Handle("/mcp", oa.RequireToken(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))
@@ -39,7 +36,7 @@ func TestOwnerPages(t *testing.T) {
 		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		if auth {
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: web.sign(time.Now().Add(time.Hour).Unix())})
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: web.mustSign(t, time.Now().Add(time.Hour))})
 		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, r)

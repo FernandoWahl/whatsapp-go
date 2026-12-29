@@ -47,12 +47,16 @@ var (
 // Owner also serializes password hashing: each hash takes 64 MiB, so parallel
 // attempts could exhaust a small container.
 //
-// shortcut: the lockout is global, so an attacker can delay the owner's login
-// (open sessions keep working); go per-IP if that happens.
+// Browsers that have signed in before are counted apart, so strangers guessing
+// passwords cannot lock the owner out.
 type Owner struct {
 	db *store.DB
 
-	mu    sync.Mutex
+	mu               sync.Mutex
+	strangers, known attempts
+}
+
+type attempts struct {
 	fails int
 	until time.Time
 }
@@ -92,8 +96,9 @@ func (o *Owner) Create(password string) error {
 	return err
 }
 
-// Reset replaces the owner password and drops the key that signs session
-// cookies, so a restart ends every open session. For use from the server only.
+// Reset replaces the owner password and cuts every access given under the old
+// one: sessions, authorized applications and the fixed token. For use from the
+// server only.
 func (o *Owner) Reset(password string) error {
 	if len([]rune(password)) < MinPassword {
 		return ErrTooShort
@@ -102,7 +107,12 @@ func (o *Owner) Reset(password string) error {
 	if err != nil {
 		return err
 	}
-	res, err := o.db.Exec(`UPDATE owner SET password_hash = ? WHERE id = 1`, h)
+	tx, err := o.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // no-op once committed
+	res, err := tx.Exec(`UPDATE owner SET password_hash = ? WHERE id = 1`, h)
 	if err != nil {
 		return err
 	}
@@ -111,14 +121,23 @@ func (o *Owner) Reset(password string) error {
 	} else if n == 0 {
 		return ErrNoOwner
 	}
-	_, err = o.db.Exec(`DELETE FROM config WHERE key = 'cookie_key'`)
-	return err
+	for _, q := range []string{
+		`DELETE FROM config WHERE key IN ('cookie_key', 'device_key', 'connector_token')`,
+		`UPDATE oauth_codes SET used = 1`,
+		`UPDATE oauth_tokens SET revoked = 1`,
+	} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Verify reports whether password matches the stored owner credential.
 // Comparison is constant-time. Returns ErrNoOwner if none is registered
-// and ErrLocked after too many wrong attempts.
-func (o *Owner) Verify(password string) (bool, error) {
+// and ErrLocked after too many wrong attempts. known tells that the browser has
+// signed in before.
+func (o *Owner) Verify(password string, known bool) (bool, error) {
 	var h string
 	err := o.db.QueryRow(`SELECT password_hash FROM owner WHERE id = 1`).Scan(&h)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -129,7 +148,11 @@ func (o *Owner) Verify(password string) (bool, error) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if time.Now().Before(o.until) {
+	a := &o.strangers
+	if known {
+		a = &o.known
+	}
+	if time.Now().Before(a.until) {
 		return false, ErrLocked
 	}
 	ok, err := verify(password, h)
@@ -137,11 +160,11 @@ func (o *Owner) Verify(password string) (bool, error) {
 		return false, err
 	}
 	if ok {
-		o.fails = 0
+		a.fails = 0
 		return true, nil
 	}
-	if o.fails++; o.fails >= maxFails {
-		o.until = time.Now().Add(lockFor)
+	if a.fails++; a.fails >= maxFails {
+		a.until = time.Now().Add(lockFor)
 	}
 	return false, nil
 }

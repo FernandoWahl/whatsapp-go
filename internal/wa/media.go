@@ -33,6 +33,26 @@ type Media struct {
 // disk if videos over this size matter.
 const maxMediaBytes = 64 << 20
 
+type capKey struct{}
+
+// cappedMedia enforces maxMediaBytes on the download itself: the size in the
+// message is only what the sender claims. It acts on requests marked with
+// capKey, since whatsmeow also fetches the history through this client.
+type cappedMedia struct{ http.RoundTripper }
+
+func (c cappedMedia) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTripper.RoundTrip(r)
+	if err != nil || r.Context().Value(capKey{}) == nil {
+		return resp, err
+	}
+	limit := int64(maxMediaBytes + 1024) // room for the encryption padding
+	if resp.ContentLength > limit {
+		limit = 0 // fail on the first read
+	}
+	resp.Body = http.MaxBytesReader(nil, resp.Body, limit)
+	return resp, nil
+}
+
 // mediaFile is what every kind of media message has in common.
 type mediaFile interface {
 	whatsmeow.DownloadableMessage
@@ -176,6 +196,7 @@ func (w *WA) fetch(ctx context.Context, chat, id string) (*Media, error) {
 	if f.GetFileLength() > maxMediaBytes {
 		return nil, fmt.Errorf("%w: grande demais (%d MB, limite %d MB)", errGone, f.GetFileLength()>>20, maxMediaBytes>>20)
 	}
+	ctx = context.WithValue(ctx, capKey{}, true)
 	select { // a page full of photos must not fill the memory
 	case w.downloads <- struct{}{}:
 		defer func() { <-w.downloads }()
@@ -198,6 +219,9 @@ func (w *WA) fetch(ctx context.Context, chat, id string) (*Media, error) {
 		if err == nil {
 			w.saveMedia(chat, id, m)
 		}
+	}
+	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+		return nil, fmt.Errorf("%w: maior que o tamanho informado e que o limite de %d MB", errGone, maxMediaBytes>>20)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("baixar do WhatsApp: %w", err)

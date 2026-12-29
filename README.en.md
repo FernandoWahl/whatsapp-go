@@ -90,11 +90,10 @@ Choose the toolset under **Visão geral**.
 | `WHISPER_MODEL` | `small` | Whisper model (transcriber) |
 | `AGY_MODEL` | `gemini-4-neon-low` | Google model (transcriber) |
 
-Forgot the password? Run the command, type the new one and press Enter (it shows on screen). Then restart the service:
+Forgot the password? Run the command, type the new one and press Enter (it shows on screen). This also ends the sessions and cuts the authorized applications and the fixed token, which must be connected again:
 
 ```sh
 docker compose exec whatsapp-go /whatsapp-go set-password
-docker compose restart whatsapp-go
 ```
 
 ## Your data
