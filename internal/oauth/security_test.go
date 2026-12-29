@@ -234,3 +234,44 @@ func TestConsentWarnsAboutNewSites(t *testing.T) {
 		t.Error("site já autorizado não precisa de aviso")
 	}
 }
+
+func TestBrokenDatabaseGrantsNothing(t *testing.T) {
+	c := newClient(t)
+	_, id, _ := c.register(redirect, "none")
+	form := with(c.code(id), "client_id", id)
+	_, tok := c.token(form)
+	form = with(c.code(id), "client_id", id) // not used yet
+	// Tokens can be read but no longer marked as used.
+	if _, err := c.s.db.Exec(`CREATE TRIGGER t1 BEFORE UPDATE ON oauth_tokens BEGIN SELECT RAISE(ABORT, 'x'); END;
+		CREATE TRIGGER t2 BEFORE UPDATE ON oauth_codes BEGIN SELECT RAISE(ABORT, 'x'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]url.Values{"código": form, "renovar": refreshForm(tok["refresh_token"])} {
+		if st, out := c.token(f); st != 500 || out["access_token"] != "" {
+			t.Errorf("%s sem poder marcar o uso: %d", name, st)
+		}
+	}
+	c.s.db.Close()
+	if st, out := c.token(form); st != 500 || out["access_token"] != "" {
+		t.Errorf("banco fora do ar: %d", st)
+	}
+	if st := c.mcp(tok["access_token"]); st != 500 {
+		t.Errorf("acesso com o banco fora do ar: %d", st)
+	}
+}
+
+func TestDiscoveryAndLongNames(t *testing.T) {
+	c := newClient(t)
+	if resp, out := c.send(httptest.NewRequest("GET", "/.well-known/oauth-authorization-server", nil)); resp.StatusCode != 200 ||
+		out["token_endpoint_auth_methods_supported"] != "[none client_secret_post client_secret_basic]" {
+		t.Errorf("descoberta: %d %v", resp.StatusCode, out)
+	}
+	name := strings.Repeat("n", 500)
+	_, out := c.send(httptest.NewRequest("POST", "/register", strings.NewReader(fmt.Sprintf(`{"redirect_uris":[%q],"client_name":%q}`, redirect, name))))
+	w := httptest.NewRecorder()
+	c.mux.ServeHTTP(w, httptest.NewRequest("GET", "/authorize?"+url.Values{"response_type": {"code"}, "client_id": {out["client_id"]},
+		"redirect_uri": {redirect}, "code_challenge": {"x"}}.Encode(), nil))
+	if body := w.Body.String(); strings.Contains(body, name) || !strings.Contains(body, strings.Repeat("n", maxNameLen)+"…") {
+		t.Error("nome longo deveria ser cortado")
+	}
+}

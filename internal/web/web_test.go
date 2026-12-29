@@ -4,9 +4,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/FernandoWahl/whatsapp-go/internal/owner"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
 )
 
@@ -105,5 +108,58 @@ func TestLogoutKillsCopiedCookie(t *testing.T) {
 	}
 	if web.KnownDevice(httptest.NewRequest("GET", "/", nil)) {
 		t.Fatal("navegador novo tratado como conhecido")
+	}
+}
+
+func TestLoginFlow(t *testing.T) {
+	web := newWeb(t, "")
+	web.owner = owner.New(web.db)
+	post := func(password string, cookies ...*http.Cookie) *http.Response {
+		form := url.Values{"password": {password}, "password2": {password}}
+		r := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, c := range cookies {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		web.login(w, r)
+		return w.Result()
+	}
+	const password = "umaSenhaForte123"
+	created := post(password)
+	if created.Header.Get("Location") != "/pair" || len(created.Cookies()) != 2 {
+		t.Fatalf("criar a senha: %d %v", created.StatusCode, created.Cookies())
+	}
+	for range 6 {
+		if r := post("errada"); r.StatusCode == http.StatusFound || len(r.Cookies()) != 0 {
+			t.Fatalf("senha errada entrou: %d", r.StatusCode)
+		}
+	}
+	if post(password).StatusCode == http.StatusFound {
+		t.Error("navegador novo deveria esperar o bloqueio")
+	}
+	if r := post(password, created.Cookies()...); r.Header.Get("Location") != "/" {
+		t.Errorf("navegador conhecido ficou bloqueado: %d", r.StatusCode)
+	}
+}
+
+func TestBrokenDatabaseGrantsNothing(t *testing.T) {
+	web := newWeb(t, "")
+	in, dev := httptest.NewRecorder(), httptest.NewRecorder()
+	if err := errors.Join(web.setSession(in), web.setDevice(dev)); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(in.Result().Cookies()[0])
+	r.AddCookie(dev.Result().Cookies()[0])
+	if err := web.db.SetConfig(sessionKey, "não é hexadecimal"); err != nil {
+		t.Fatal(err)
+	}
+	if web.LoggedIn(r) {
+		t.Error("chave ilegível aceitou a sessão")
+	}
+	web.db.Close()
+	if web.LoggedIn(r) || web.KnownDevice(r) {
+		t.Error("banco fora do ar aceitou o cookie")
 	}
 }
