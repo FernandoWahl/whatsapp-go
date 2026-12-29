@@ -17,6 +17,7 @@ import (
 
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
+	"github.com/FernandoWahl/whatsapp-go/internal/version"
 	"github.com/FernandoWahl/whatsapp-go/internal/wa"
 )
 
@@ -62,7 +63,7 @@ Cuidados:
 // NewHandler builds the MCP Streamable-HTTP handler. Mount it behind the OAuth
 // bearer middleware so the scope is present in the request context.
 func NewHandler(db *store.DB, w *wa.WA, issuer string) http.Handler {
-	s := server.NewMCPServer("whatsapp", "0.3.0",
+	s := server.NewMCPServer("whatsapp", version.Version,
 		server.WithTitle("WhatsApp"),
 		server.WithDescription("Busca, lê e responde as conversas do seu WhatsApp."),
 		server.WithWebsiteURL(issuer),

@@ -23,6 +23,7 @@ import (
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/owner"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
+	"github.com/FernandoWahl/whatsapp-go/internal/version"
 	"github.com/FernandoWahl/whatsapp-go/internal/wa"
 	"github.com/FernandoWahl/whatsapp-go/internal/web"
 )
@@ -80,7 +81,7 @@ func main() {
 
 	srv := &http.Server{Addr: addr, Handler: secure(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
-		log.Printf("whatsapp-go ouvindo em %s (issuer %s)", addr, issuer)
+		log.Printf("whatsapp-go %s ouvindo em %s (issuer %s)", version.Version, addr, issuer)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("http: %v", err)
 		}

@@ -1,0 +1,16 @@
+# Changelog
+
+Versions follow [semver](https://semver.org). While below 1.0, a new minor
+version may change behavior or configuration.
+
+## 0.4.0 - 2026-12-29
+
+First numbered release.
+
+- MCP server with embedded OAuth: list, read, search and send messages, open
+  media, create groups and manage their participants
+- Web panel: setup, QR pairing, conversations, connector access and settings
+- Full-text search over the whole history, including voice note transcripts
+- Archive of files before WhatsApp drops them
+- Voice note transcription: local Whisper and, if turned on, Google through the
+  Antigravity CLI

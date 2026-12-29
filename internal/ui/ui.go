@@ -2,7 +2,11 @@
 // owner web pages and the OAuth consent screen, so both read as one design.
 package ui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/FernandoWahl/whatsapp-go/internal/version"
+)
 
 const fonts = `<link rel="preconnect" href="https://fonts.googleapis.com">` +
 	`<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>` +
@@ -47,6 +51,7 @@ input[type=password],input[type=search]{width:100%;height:46px;padding:0 14px;fo
 .side a{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:10px;color:#AEB9B4;font-size:14px;white-space:nowrap}
 .side a:hover{color:#fff}
 .side a.on{background:rgba(255,255,255,.08);color:#fff;font-weight:600}
+.side .ver{padding:6px 12px 0;font-size:12px;color:#8A9690}
 .side .out{margin-top:auto;border-top:1px solid rgba(255,255,255,.08);padding-top:14px}
 .main{flex:1;min-width:0;padding:34px 40px;display:flex;flex-direction:column;gap:22px}
 .head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
@@ -144,7 +149,7 @@ input[type=password],input[type=search]{width:100%;height:46px;padding:0 14px;fo
 .shell{flex-direction:column}
 .side{width:100%;height:auto;flex-direction:row;overflow-x:auto;padding:10px 12px;z-index:2}
 .side .top{padding:0 6px 0 0}.side .top div:last-child{display:none}
-.side .out{margin:0;border:0;padding:0}
+.side .out{margin:0;border:0;padding:0}.side .ver{display:none}
 .main{padding:22px 16px}
 .grid{grid-template-columns:1fr}
 .row{flex-wrap:wrap}
@@ -208,6 +213,6 @@ func Page(title, active, body string) string {
 		}
 		s.WriteString(`<a href="` + n.href + `"` + on + `>` + Icon(n.icon, "18") + n.label + `</a>`)
 	}
-	s.WriteString(`<div class="out"><a href="/logout">` + Icon("exit", "18") + `Sair</a></div></nav><main class="main">` + body + `</main></div>`)
+	s.WriteString(`<div class="out"><a href="/logout">` + Icon("exit", "18") + `Sair</a><div class="ver">v` + version.Version + `</div></div></nav><main class="main">` + body + `</main></div>`)
 	return shell(title, s.String())
 }
