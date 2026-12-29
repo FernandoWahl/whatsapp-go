@@ -1,0 +1,253 @@
+package store
+
+import (
+	"database/sql"
+	"math"
+	"slices"
+	"strings"
+)
+
+// Message is one stored WhatsApp text message.
+type Message struct {
+	ChatJID   string
+	MsgID     string
+	SenderJID string
+	PushName  string
+	FromMe    bool
+	Timestamp int64
+	Text      string
+}
+
+// SaveMessage stores a message, ignoring duplicates (same chat + id).
+func (db *DB) SaveMessage(m Message) error {
+	_, err := db.Exec(
+		`INSERT OR IGNORE INTO messages(chat_jid, msg_id, sender_jid, push_name, from_me, ts, text)
+		 VALUES(?,?,?,?,?,?,?)`,
+		m.ChatJID, m.MsgID, m.SenderJID, m.PushName, boolInt(m.FromMe), m.Timestamp, m.Text)
+	return err
+}
+
+// Filter narrows a search; zero fields do not filter.
+type Filter struct {
+	ChatJID       string
+	After, Before int64 // After is inclusive, Before is exclusive
+}
+
+// SearchMessages runs an FTS5 query over message text, newest first. Text that
+// is not valid FTS5 syntax ("tudo bem?") is searched as plain words.
+func (db *DB) SearchMessages(query string, f Filter, limit int) ([]Message, error) {
+	msgs, err := db.searchFTS(query, f, limit)
+	if err != nil {
+		return db.searchFTS(quoteFTS(query), f, limit)
+	}
+	return msgs, nil
+}
+
+func quoteFTS(q string) string {
+	words := strings.Fields(q)
+	for i, w := range words {
+		words[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
+	}
+	return strings.Join(words, " ")
+}
+
+func (db *DB) searchFTS(query string, f Filter, limit int) ([]Message, error) {
+	rows, err := db.Query(
+		`SELECT m.chat_jid, m.msg_id, m.sender_jid, m.push_name, m.from_me, m.ts, m.text
+		 FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
+		 WHERE messages_fts MATCH ? AND (? = '' OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?
+		 ORDER BY m.ts DESC LIMIT ?`,
+		query, f.ChatJID, f.ChatJID, f.After, orMax(f.Before), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+func orMax(ts int64) int64 {
+	if ts == 0 {
+		return math.MaxInt64
+	}
+	return ts
+}
+
+// GetMessages returns the most recent messages of a chat, newest first. A
+// non-zero before keeps only the ones sent before that time.
+func (db *DB) GetMessages(chatJID string, before int64, limit int) ([]Message, error) {
+	rows, err := db.Query(
+		`SELECT chat_jid, msg_id, sender_jid, push_name, from_me, ts, text
+		 FROM messages WHERE chat_jid = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
+		chatJID, orMax(before), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
+}
+
+// MessagesAround returns up to limit messages of a chat at or before ts plus up
+// to limit after it, oldest first. ts 0 means the latest ones.
+func (db *DB) MessagesAround(chatJID string, ts int64, limit int) (msgs []Message, hasOlder, hasNewer bool, err error) {
+	ts = orMax(ts)
+	const cols = `SELECT chat_jid, msg_id, sender_jid, push_name, from_me, ts, text FROM messages WHERE chat_jid = ? AND `
+	page := func(where string) ([]Message, bool, error) {
+		rows, err := db.Query(cols+where, chatJID, ts, limit+1)
+		if err != nil {
+			return nil, false, err
+		}
+		out, err := scanMessages(rows)
+		if len(out) > limit {
+			return out[:limit], true, err
+		}
+		return out, false, err
+	}
+	older, hasOlder, err := page(`ts <= ? ORDER BY ts DESC, rowid DESC LIMIT ?`)
+	if err != nil {
+		return nil, false, false, err
+	}
+	newer, hasNewer, err := page(`ts > ? ORDER BY ts, rowid LIMIT ?`)
+	if err != nil {
+		return nil, false, false, err
+	}
+	slices.Reverse(older)
+	return append(older, newer...), hasOlder, hasNewer, nil
+}
+
+// SetChatName stores the display name of a group or chat.
+func (db *DB) SetChatName(jid, name string) error {
+	_, err := db.Exec(
+		`INSERT INTO chat_names(jid, name) VALUES(?, ?)
+		 ON CONFLICT(jid) DO UPDATE SET name = excluded.name`, jid, name)
+	return err
+}
+
+// NamedChats lists the chats with a stored name, alphabetically.
+func (db *DB) NamedChats() ([]string, error) {
+	rows, err := db.Query(`SELECT jid FROM chat_names ORDER BY name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, err
+		}
+		out = append(out, jid)
+	}
+	return out, rows.Err()
+}
+
+// ChatName returns the stored name of a chat, or "" when unknown.
+func (db *DB) ChatName(jid string) (string, error) {
+	var name string
+	err := db.QueryRow(`SELECT name FROM chat_names WHERE jid = ?`, jid).Scan(&name)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return name, err
+}
+
+// Chat is a summary row for the chat list.
+type Chat struct {
+	ChatJID  string
+	LastTS   int64
+	LastText string
+	Count    int
+}
+
+// ListChats lists chats with activity, most recent first.
+func (db *DB) ListChats(limit int) ([]Chat, error) {
+	rows, err := db.Query(
+		`SELECT chat_jid, MAX(ts) last_ts, COUNT(*) n,
+		        (SELECT text FROM messages m2 WHERE m2.chat_jid = m.chat_jid ORDER BY ts DESC LIMIT 1)
+		 FROM messages m GROUP BY chat_jid ORDER BY last_ts DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Chat
+	for rows.Next() {
+		var c Chat
+		var last sql.NullString
+		if err := rows.Scan(&c.ChatJID, &c.LastTS, &c.Count, &last); err != nil {
+			return nil, err
+		}
+		c.LastText = last.String
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func scanMessages(rows *sql.Rows) ([]Message, error) {
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		var fromMe int
+		var sender, push, text sql.NullString
+		if err := rows.Scan(&m.ChatJID, &m.MsgID, &sender, &push, &fromMe, &m.Timestamp, &text); err != nil {
+			return nil, err
+		}
+		m.SenderJID, m.PushName, m.Text = sender.String, push.String, text.String
+		m.FromMe = fromMe == 1
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// HasChat reports whether any message of a chat is stored.
+func (db *DB) HasChat(jid string) (bool, error) {
+	var ok bool
+	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE chat_jid = ?)`, jid).Scan(&ok)
+	return ok, err
+}
+
+// CountMessages returns how many messages are stored.
+func (db *DB) CountMessages() (int, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&n)
+	return n, err
+}
+
+// CountChats returns how many distinct chats have messages.
+func (db *DB) CountChats() (int, error) {
+	var n int
+	err := db.QueryRow(`SELECT COUNT(DISTINCT chat_jid) FROM messages`).Scan(&n)
+	return n, err
+}
+
+// LastMessageTS returns the time of the newest message, 0 when there is none.
+func (db *DB) LastMessageTS() (int64, error) {
+	var ts int64
+	err := db.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM messages`).Scan(&ts)
+	return ts, err
+}
+
+// GetConfig returns a stored config value.
+func (db *DB) GetConfig(key string) (string, bool, error) {
+	var v string
+	err := db.QueryRow(`SELECT value FROM config WHERE key = ?`, key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return v, true, nil
+}
+
+// SetConfig stores (upserts) a config value.
+func (db *DB) SetConfig(key, value string) error {
+	_, err := db.Exec(
+		`INSERT INTO config(key, value) VALUES(?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

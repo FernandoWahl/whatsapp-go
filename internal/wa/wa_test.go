@@ -1,0 +1,219 @@
+package wa
+
+import (
+	"context"
+	"maps"
+	"testing"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
+	"go.mau.fi/whatsmeow/proto/waWeb"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/FernandoWahl/whatsapp-go/internal/store"
+)
+
+// Unlinking deletes the whatsmeow device; pairing again needs a new one.
+func TestUnpairThenPairUsesNewDevice(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jid := types.NewJID("5511999999999", types.DefaultUserServer)
+	w.client.Store.ID = &jid
+	old := w.client
+
+	if err := w.Unpair(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !old.Store.Deleted || w.Paired() {
+		t.Fatal("aparelho antigo deveria estar apagado")
+	}
+	w.renewDevice()
+	if w.client == old || w.client.Store.Deleted {
+		t.Fatal("pareamento reutilizou o aparelho apagado")
+	}
+	if _, err := w.client.GetQRChannel(context.Background()); err != nil {
+		t.Fatalf("QR indisponível: %v", err)
+	}
+}
+
+func TestChatName(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.saveName("123@g.us", "Família")
+	ctx := context.Background()
+	for jid, want := range map[string]string{
+		"123@g.us":                       "Família",
+		"5511999999999@s.whatsapp.net":   "+5511999999999",
+		"5511999999999:3@s.whatsapp.net": "+5511999999999",
+		"status@broadcast":               "Status",
+	} {
+		if got := w.ChatName(ctx, jid); got != want {
+			t.Errorf("%s: %q, esperava %q", jid, got, want)
+		}
+	}
+}
+
+func TestFindChats(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.saveName("1@g.us", "Família São João")
+	w.save(store.Message{ChatJID: "1@g.us", MsgID: "a", Timestamp: 2, Text: "oi"})
+	w.saveName("2@g.us", "Futebol") // no messages
+	w.save(store.Message{ChatJID: "5511988887777@s.whatsapp.net", MsgID: "b", Timestamp: 1, Text: "oi"})
+	for q, want := range map[string]int{"": 3, "futeb": 1, "sao joao": 1, "JOÃO família": 1, "joao maria": 0, "98888-7777": 1, "?": 0, "oi": 0} {
+		if got, err := w.FindChats(context.Background(), q, false, 10); err != nil || len(got) != want {
+			t.Errorf("%q: %d conversas, esperava %d (err=%v)", q, len(got), want, err)
+		}
+	}
+}
+
+func TestFavorites(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.save(store.Message{ChatJID: "1@g.us", MsgID: "a", Timestamp: 2, Text: "oi"})
+	w.save(store.Message{ChatJID: "2@g.us", MsgID: "b", Timestamp: 1, Text: "oi"})
+	w.handleEvent(&events.AppState{Index: []string{"favorites"}, SyncActionValue: &waSyncAction.SyncActionValue{
+		FavoritesAction: &waSyncAction.FavoritesAction{Favorites: []*waSyncAction.FavoritesAction_Favorite{
+			{ID: proto.String("2@g.us")}, {ID: proto.String("5511988887777@s.whatsapp.net")},
+		}},
+	}})
+	ctx := context.Background()
+	favs, err := w.FindChats(ctx, "", true, 10)
+	if err != nil || len(favs) != 2 || favs[0].ChatJID != "2@g.us" || favs[1].Count != 0 {
+		t.Fatalf("favoritos: %+v %v", favs, err)
+	}
+	if all, err := w.FindChats(ctx, "", false, 10); err != nil || len(all) != 3 || all[0].Favorite {
+		t.Fatalf("todas: %+v %v", all, err)
+	}
+	if err := w.Unpair(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if favs, _ := w.FindChats(ctx, "", true, 10); len(favs) != 0 {
+		t.Fatal("favoritos da conta anterior continuaram")
+	}
+}
+
+func TestHistoryKeepsWrappedAndMedia(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chat = "1@g.us"
+	msg := func(id string, m *waE2E.Message) *waHistorySync.HistorySyncMsg {
+		return &waHistorySync.HistorySyncMsg{Message: &waWeb.WebMessageInfo{
+			Key:              &waCommon.MessageKey{RemoteJID: proto.String(chat), ID: proto.String(id), FromMe: proto.Bool(false)},
+			Participant:      proto.String("5511988887777@s.whatsapp.net"),
+			MessageTimestamp: proto.Uint64(100),
+			Message:          m,
+		}}
+	}
+	w.storeHistory(&waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{{
+		ID: proto.String(chat), Name: proto.String("Futebol"),
+		Messages: []*waHistorySync.HistorySyncMsg{
+			msg("a", &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{Conversation: proto.String("temporária")}}}),
+			msg("b", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("praia")}}),
+			msg("c", &waE2E.Message{AudioMessage: &waE2E.AudioMessage{}}),
+			msg("d", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("x")}}),
+		},
+	}}})
+	got, err := db.GetMessages(chat, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts := map[string]string{}
+	for _, m := range got {
+		texts[m.MsgID] = m.Text
+		if m.SenderJID != "5511988887777@s.whatsapp.net" {
+			t.Errorf("remetente: %s", m.SenderJID)
+		}
+	}
+	want := map[string]string{"a": "temporária", "b": "[foto] praia", "c": "[áudio]"}
+	if !maps.Equal(texts, want) {
+		t.Fatalf("gravou %v, esperava %v", texts, want)
+	}
+}
+
+func TestSentMessageIsStored(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.saveSent(types.NewJID("1", types.GroupServer), whatsmeow.SendResponse{ID: "X", Timestamp: time.Unix(100, 0)}, "oi")
+	got, err := db.GetMessages("1@g.us", 0, 1)
+	if err != nil || len(got) != 1 || !got[0].FromMe || got[0].Text != "oi" || got[0].Timestamp != 100 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestStoredChatKeepsOneConversation(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := types.NewJID("5511999999999", types.DefaultUserServer)
+	w.client.Store.ID = &own
+	pn, lid := types.NewJID("5511988887777", types.DefaultUserServer), types.NewJID("123", types.HiddenUserServer)
+	w.client.Store.LIDs = w.container.LIDMap // set by whatsmeow on a really paired device
+	if err := w.client.Store.LIDs.PutLIDMapping(context.Background(), lid, pn); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.storedChat(pn); got != pn {
+		t.Fatalf("sem conversa salva: %s", got)
+	}
+	w.save(store.Message{ChatJID: lid.String(), MsgID: "a", Timestamp: 1, Text: "oi"})
+	if got := w.storedChat(pn); got != lid {
+		t.Fatalf("número deveria cair na conversa existente: %s", got)
+	}
+	if got := w.storedChat(lid); got != lid {
+		t.Fatalf("lid: %s", got)
+	}
+}

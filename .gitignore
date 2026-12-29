@@ -1,0 +1,10 @@
+# build output
+/whatsapp-go
+*.exe
+
+# runtime data (SQLite + whatsmeow session)
+/data/
+*.db
+*.db-wal
+*.db-shm
+/data-*/
