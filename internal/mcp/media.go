@@ -43,7 +43,7 @@ func mediaResult(ctx context.Context, m *wa.Media) (*mcp.CallToolResult, error) 
 	case mt == "application/pdf":
 		return pdfResult(ctx, m)
 	case strings.HasPrefix(mt, "text/") || mt == "application/json" || mt == "application/xml":
-		return docText(m.Name, strings.ToValidUTF8(string(m.Data), "�")), nil
+		return docText(m.Name, strings.ToValidUTF8(string(m.Data), "\uFFFD")), nil
 	}
 	return nil, fmt.Errorf("não sei ler arquivos do tipo %q (%s); o dono pode baixar no painel", mt, m.Name)
 }

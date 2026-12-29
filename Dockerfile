@@ -6,11 +6,12 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /whatsapp-go .
 
-# Small runtime with poppler, which reads PDFs. Runs as root so it can write the
-# mounted /data volume without uid juggling (home-server, behind a proxy).
+# Small runtime with poppler, which reads PDFs. A new volume takes the
+# owner of /data from here.
 FROM alpine:3
-RUN apk add --no-cache ca-certificates poppler-utils
+RUN apk add --no-cache ca-certificates poppler-utils && adduser -D -u 1000 app && install -d -o app -g app /data
 COPY --from=build /whatsapp-go /whatsapp-go
 VOLUME ["/data"]
 EXPOSE 9200
+USER app
 ENTRYPOINT ["/whatsapp-go"]

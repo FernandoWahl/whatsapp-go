@@ -6,7 +6,6 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go driver, driver name "sqlite", FTS5 built in
 )
@@ -116,18 +115,17 @@ END;
 		return err
 	}
 	// Columns added after the table was first released.
-	for _, col := range []string{
-		`state TEXT NOT NULL DEFAULT ''`,         // see SetMediaState
-		`transcript_by TEXT NOT NULL DEFAULT ''`, // see SetTranscript
-		`attempts INTEGER NOT NULL DEFAULT 0`,    // failed transcriptions
+	for _, col := range []struct{ name, add string }{
+		{"state", `ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT ''`},                 // see SetMediaState
+		{"transcript_by", `ALTER TABLE media ADD COLUMN transcript_by TEXT NOT NULL DEFAULT ''`}, // see SetTranscript
+		{"attempts", `ALTER TABLE media ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`},         // failed transcriptions
 	} {
-		name, _, _ := strings.Cut(col, " ")
 		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = ?`, name).Scan(&n); err != nil {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = ?`, col.name).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE media ADD COLUMN ` + col); err != nil {
+			if _, err := db.Exec(col.add); err != nil {
 				return err
 			}
 		}

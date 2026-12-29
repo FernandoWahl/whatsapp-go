@@ -105,7 +105,7 @@ func (web *Web) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (web *Web) logout(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
+	web.setCookie(w, "", time.Unix(1, 0))
 	http.Redirect(w, r, "/login", http.StatusFound)
 }
 
@@ -127,14 +127,18 @@ func (web *Web) LoggedIn(r *http.Request) bool {
 
 func (web *Web) setSession(w http.ResponseWriter) {
 	exp := time.Now().Add(sessionTTL).Unix()
+	web.setCookie(w, web.sign(exp), time.Unix(exp, 0))
+}
+
+func (web *Web) setCookie(w http.ResponseWriter, value string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
-		Value:    web.sign(exp),
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   strings.HasPrefix(web.issuer, "https://"),
+		Secure:   strings.HasPrefix(web.issuer, "https://"), // off only for plain-HTTP local use
 		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Unix(exp, 0),
+		Expires:  expires,
 	})
 }
 

@@ -62,7 +62,7 @@ func main() {
 	waClient.TranscriberURL = strings.TrimRight(env("TRANSCRIBER_URL", ""), "/")
 	go waClient.RunArchive(bg)
 	go waClient.RunTranscription(bg)
-	if err := waClient.Start(context.Background()); err != nil {
+	if err := waClient.Start(bg); err != nil {
 		log.Printf("whatsapp start (segue servindo p/ parear): %v", err)
 	}
 

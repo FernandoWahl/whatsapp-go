@@ -18,17 +18,17 @@ jobs:
     env:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # Sonar uses the history to tell which code is new
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils # the PDF tests
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -coverprofile=coverage.out ./...
-      - uses: SonarSource/sonarqube-scan-action@v9
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         if: env.SONAR_TOKEN != ''
         with:
           args: -Dsonar.qualitygate.wait=true

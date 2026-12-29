@@ -3,6 +3,13 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.4.2 - 2026-12-29
+
+- The service no longer runs as root. When upgrading, give it the existing data
+  once: `docker compose run --rm --user root --entrypoint chown whatsapp-go -R app:app /data`
+- The Antigravity CLI is pinned and verified, and can no longer update itself
+- Signing out clears the cookie with the same protections it was created with
+
 ## 0.4.1 - 2026-12-29
 
 - MIT-0 license: use, copy, change and sell it freely
