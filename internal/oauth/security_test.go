@@ -275,3 +275,96 @@ func TestDiscoveryAndLongNames(t *testing.T) {
 		t.Error("nome longo deveria ser cortado")
 	}
 }
+
+func TestInvalidRequests(t *testing.T) {
+	c := newClient(t)
+	_, id, _ := c.register(redirect, "none")
+	post := func(path, body string) (int, string, string) {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, out := c.send(r)
+		return resp.StatusCode, out["error"], resp.Header.Get("Location")
+	}
+	for _, x := range []struct {
+		path, body string
+		status     int
+		err        string
+	}{
+		{"/register", "{", 400, "invalid_client_metadata"},
+		{"/register", "{}", 400, "invalid_redirect_uri"},
+		{"/register", `{"redirect_uris":["ftp://x.example"]}`, 400, "invalid_redirect_uri"},
+		{"/token", "%zz", 400, "invalid_request"},
+		{"/token", "grant_type=password", 400, "unsupported_grant_type"},
+		{"/token", "grant_type=authorization_code", 400, "invalid_request"},
+		{"/token", "grant_type=authorization_code&code=x&code_verifier=x", 400, "invalid_grant"},
+		{"/token", "grant_type=refresh_token", 400, "invalid_request"},
+		{"/token", "grant_type=refresh_token&refresh_token=x", 400, "invalid_grant"},
+		{"/token", with(c.code(id), "client_id", "outro").Encode(), 400, "invalid_grant"},
+	} {
+		if st, e, _ := post(x.path, x.body); st != x.status || e != x.err {
+			t.Errorf("%s %s: %d %s", x.path, x.body, st, e)
+		}
+	}
+	for _, path := range []string{"/register", "/token", "/revoke"} {
+		if resp, _ := c.send(httptest.NewRequest("GET", path, nil)); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("GET %s: %d", path, resp.StatusCode)
+		}
+	}
+	if _, out := c.send(httptest.NewRequest("GET", "/.well-known/oauth-protected-resource", nil)); out["resource"] != "https://issuer.test" {
+		t.Errorf("recurso protegido: %v", out)
+	}
+
+	base := url.Values{"response_type": {"code"}, "client_id": {id}, "redirect_uri": {redirect}, "code_challenge": {"x"}, "state": {"s"}}
+	for _, x := range []struct {
+		name string
+		form url.Values
+		loc  string // "" stays on the page
+	}{
+		{"tipo de resposta", with(base, "response_type", "token"), "error=unsupported_response_type&state=s"},
+		{"sem PKCE", with(base, "code_challenge", ""), "error=invalid_request&state=s"},
+		{"negado", with(base, "action", "deny"), "error=access_denied&state=s"},
+		{"dono já existe", with(base, "action", "create", "password", "outraSenhaForte1", "password2", "outraSenhaForte1"), ""},
+		{"ação desconhecida", with(base, "action", "x"), ""},
+		{"cliente desconhecido", with(base, "client_id", "x", "action", "deny"), ""},
+	} {
+		_, _, loc := post("/authorize", x.form.Encode())
+		if _, q, _ := strings.Cut(loc, "?"); q != x.loc {
+			t.Errorf("%s: %q", x.name, loc)
+		}
+	}
+	for method, target := range map[string]string{"PUT": "/authorize", "GET": "/authorize?" + with(base, "code_challenge_method", "plain").Encode()} {
+		if resp, _ := c.send(httptest.NewRequest(method, target, nil)); resp.StatusCode < 400 {
+			t.Errorf("%s %s: %d", method, target, resp.StatusCode)
+		}
+	}
+}
+
+func TestFirstPasswordOnConsent(t *testing.T) {
+	c := newClient(t)
+	if _, err := c.s.db.Exec(`DELETE FROM owner`); err != nil {
+		t.Fatal(err)
+	}
+	_, id, _ := c.register(redirect, "none")
+	base := url.Values{"response_type": {"code"}, "client_id": {id}, "redirect_uri": {redirect}, "code_challenge": {"x"}}
+	for _, x := range [][3]string{{"approve", testPassword, testPassword}, {"create", testPassword, "diferente"}, {"create", "curta", "curta"}} {
+		r := httptest.NewRequest("POST", "/authorize", strings.NewReader(with(base, "action", x[0], "password", x[1], "password2", x[2]).Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if resp, _ := c.send(r); resp.StatusCode != 200 || resp.Header.Get("Location") != "" {
+			t.Errorf("%v: %d %s", x, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	if ok, _ := c.s.owner.Exists(); ok {
+		t.Error("senha criada por um pedido inválido")
+	}
+}
+
+func TestRevokeEndpoint(t *testing.T) {
+	c := newClient(t)
+	_, id, _ := c.register(redirect, "none")
+	_, tok := c.token(with(c.code(id), "client_id", id))
+	r := httptest.NewRequest("POST", "/revoke", strings.NewReader("token="+tok["access_token"]))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if resp, _ := c.send(r); resp.StatusCode != 200 || c.mcp(tok["access_token"]) != 401 {
+		t.Errorf("revogar: %d", resp.StatusCode)
+	}
+}

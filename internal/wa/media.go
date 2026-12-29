@@ -203,7 +203,7 @@ func (w *WA) fetch(ctx context.Context, chat, id string) (*Media, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	data, err := w.cli().Download(ctx, f)
+	data, err := w.remote().Download(ctx, f)
 	if unavailable(err) {
 		log.Printf("mídia (%s, %d bytes) pedida de novo ao celular: %v", ref.Kind, f.GetFileLength(), err)
 		var path string
@@ -211,7 +211,7 @@ func (w *WA) fetch(ctx context.Context, chat, id string) (*Media, error) {
 			return nil, err
 		}
 		setDirectPath(m, path)
-		data, err = w.cli().Download(ctx, f)
+		data, err = w.remote().Download(ctx, f)
 		if errors.Is(err, whatsmeow.ErrInvalidMediaEncSHA256) {
 			// Seen with PDFs: the phone encrypts the new copy with a key it does not tell.
 			return nil, fmt.Errorf("%w: expirou no WhatsApp, e a cópia reenviada pelo celular não pode ser aberta por aqui; abra no próprio celular", errGone)
@@ -276,7 +276,7 @@ func (w *WA) requestReupload(ctx context.Context, ref store.MediaRef, key []byte
 	info := &types.MessageInfo{ID: ref.MsgID, MessageSource: types.MessageSource{
 		Chat: chat, Sender: sender.ToNonAD(), IsFromMe: ref.FromMe, IsGroup: chat.Server == types.GroupServer,
 	}}
-	if err := w.cli().SendMediaRetryReceipt(ctx, info, key); err != nil {
+	if err := w.remote().SendMediaRetryReceipt(ctx, info, key); err != nil {
 		return "", fmt.Errorf("pedir o arquivo ao celular: %w", err)
 	}
 	select {

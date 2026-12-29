@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -105,6 +106,30 @@ func TestMCP(t *testing.T) {
 	if out := tool(scopeRead, "send_message", `{"to":"5511999999999","text":"oi"}`); !strings.Contains(out, "não concedido") {
 		t.Errorf("envio sem escopo: %s", out)
 	}
+	// Every refusal must reach the client as a readable error.
+	if err := db.SaveMedia("1@g.us", "a", "áudio", []byte{}); err != nil {
+		t.Fatal(err)
+	}
+	all := scopeRead + " " + scopeSend + " " + scopeAdmin
+	for _, c := range []struct{ tool, args, want string }{
+		{"search_messages", `{}`, "query é obrigatório"},
+		{"search_messages", `{"query":"x","before":"amanhã"}`, "before inválido"},
+		{"get_messages", `{}`, "chat_jid é obrigatório"},
+		{"get_messages", `{"chat_jid":"1@g.us","before":"x"}`, "before inválido"},
+		{"get_media", `{"chat_jid":"1@g.us"}`, "são obrigatórios"},
+		{"get_media", `{"chat_jid":"1@g.us","message_id":"b"}`, "não há arquivo"},
+		{"get_media", `{"chat_jid":"1@g.us","message_id":"a"}`, "tipo de mídia desconhecido"},
+		{"send_message", `{"to":"5511999999999"}`, "são obrigatórios"},
+		{"send_message", `{"to":"5511999999999","text":"oi"}`, `"isError":true`}, // offline
+		{"create_group", `{"name":"x","participants":" , "}`, "são obrigatórios"},
+		{"create_group", `{"name":"x","participants":"5511999999999"}`, `"isError":true`},
+		{"update_group_participants", `{"group_jid":"1@g.us","action":"add"}`, "participants é obrigatório"},
+		{"update_group_participants", `{"group_jid":"1@g.us","action":"ban","participants":"1; 2"}`, "ação inválida"},
+	} {
+		if out := tool(all, c.tool, c.args); !strings.Contains(out, c.want) || !strings.Contains(out, `"isError":true`) {
+			t.Errorf("%s %s: %s", c.tool, c.args, out)
+		}
+	}
 	if err := db.SetConfig(ConfigToolset, "minimal"); err != nil {
 		t.Fatal(err)
 	}
@@ -122,4 +147,10 @@ func TestGetLimit(t *testing.T) {
 	if got := getLimit(nil, 20); got != 20 {
 		t.Errorf("padrão = %d", got)
 	}
+}
+
+// No test may reach WhatsApp: everything but localhost goes to a closed port.
+func TestMain(m *testing.M) {
+	os.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	os.Exit(m.Run())
 }

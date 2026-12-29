@@ -50,6 +50,19 @@ type WA struct {
 	reuploads map[string][]chan *events.MediaRetry // by message id
 
 	downloads chan struct{} // limits simultaneous downloads
+
+	fake whatsApp // stands in for the client in tests; nil otherwise
+}
+
+// whatsApp is the part of the client that needs the account's connection.
+type whatsApp interface {
+	Download(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error)
+	SendMediaRetryReceipt(ctx context.Context, message *types.MessageInfo, mediaKey []byte) error
+	SendMessage(ctx context.Context, to types.JID, message *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
+	CreateGroup(ctx context.Context, req whatsmeow.ReqCreateGroup) (*types.GroupInfo, error)
+	UpdateGroupParticipants(ctx context.Context, group types.JID, participants []types.JID, change whatsmeow.ParticipantChange) ([]types.GroupParticipant, error)
+	GetJoinedGroups(ctx context.Context) ([]*types.GroupInfo, error)
+	FetchAppState(ctx context.Context, name appstate.WAPatchName, fullSync, onlyIfNotSynced bool) error
 }
 
 // New builds the client, sharing the app's SQLite DB for the whatsmeow session.
@@ -84,6 +97,13 @@ func (w *WA) cli() *whatsmeow.Client {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	return w.client
+}
+
+func (w *WA) remote() whatsApp {
+	if w.fake != nil {
+		return w.fake
+	}
+	return w.cli()
 }
 
 // renewDevice replaces a deleted device: whatsmeow never lets one be reused,
@@ -324,7 +344,7 @@ func (w *WA) saveName(jid, name string) {
 func (w *WA) loadGroupNames() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	groups, err := w.cli().GetJoinedGroups(ctx)
+	groups, err := w.remote().GetJoinedGroups(ctx)
 	if err != nil {
 		log.Printf("listar grupos: %v", err)
 		return
@@ -360,7 +380,7 @@ func (w *WA) loadFavorites() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	for _, name := range []appstate.WAPatchName{appstate.WAPatchRegularHigh, appstate.WAPatchRegularLow, appstate.WAPatchRegular} {
-		if err := w.cli().FetchAppState(ctx, name, true, false); err != nil {
+		if err := w.remote().FetchAppState(ctx, name, true, false); err != nil {
 			log.Printf("buscar favoritos (%s): %v", name, err) // tried again on the next connection
 			return
 		}
@@ -574,7 +594,7 @@ func (w *WA) SendText(ctx context.Context, to, text string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resp, err := w.cli().SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	resp, err := w.remote().SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
 	if err != nil {
 		return "", err
 	}
@@ -633,7 +653,7 @@ func (w *WA) CreateGroup(ctx context.Context, name string, participants []string
 		}
 		jids = append(jids, j)
 	}
-	info, err := w.cli().CreateGroup(ctx, whatsmeow.ReqCreateGroup{Name: name, Participants: jids})
+	info, err := w.remote().CreateGroup(ctx, whatsmeow.ReqCreateGroup{Name: name, Participants: jids})
 	if err != nil {
 		return "", err
 	}
@@ -665,7 +685,7 @@ func (w *WA) UpdateGroup(ctx context.Context, group, action string, participants
 		}
 		jids = append(jids, j)
 	}
-	res, err := w.cli().UpdateGroupParticipants(ctx, gid, jids, change)
+	res, err := w.remote().UpdateGroupParticipants(ctx, gid, jids, change)
 	if err != nil {
 		return nil, err
 	}
