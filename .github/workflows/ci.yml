@@ -1,0 +1,34 @@
+# Formatting, vet, tests and the SonarQube Cloud analysis (sonar-project.properties).
+# Sonar needs the SONAR_TOKEN secret and its automatic analysis turned off; without
+# the secret, as in pull requests from forks, that step is skipped.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # Sonar uses the history to tell which code is new
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils # the PDF tests
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -coverprofile=coverage.out ./...
+      - uses: SonarSource/sonarqube-scan-action@v9
+        if: env.SONAR_TOKEN != ''
+        with:
+          args: -Dsonar.qualitygate.wait=true

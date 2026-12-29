@@ -8,3 +8,6 @@
 *.db-wal
 *.db-shm
 /data-*/
+
+# test coverage
+/coverage.out

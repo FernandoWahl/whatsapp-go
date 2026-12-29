@@ -1,0 +1,24 @@
+services:
+  whatsapp-go:
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:9200:9200"]
+    environment:
+      ISSUER: ${ISSUER:-http://localhost:9200}
+      TRANSCRIBER_URL: ${TRANSCRIBER_URL:-}
+    volumes: ["data:/data"]
+
+  # Optional: docker compose --profile transcription up -d
+  transcriber:
+    build: ./transcriber
+    profiles: [transcription]
+    restart: unless-stopped
+    mem_limit: 2g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["models:/models", "google-login:/home/app/.gemini"]
+
+volumes:
+  data:
+  models:
+  google-login:

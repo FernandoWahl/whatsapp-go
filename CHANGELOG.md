@@ -3,6 +3,12 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.4.1 - 2026-12-29
+
+- MIT-0 license: use, copy, change and sell it freely
+- Documentation in Portuguese and English, and a Compose file
+- CI with tests and SonarQube Cloud analysis
+
 ## 0.4.0 - 2026-12-29
 
 First numbered release.
