@@ -52,15 +52,19 @@ def agy_chats():
     return set(os.listdir(brain)) if os.path.isdir(brain) else set()
 
 
+def forget(chats):
+    for chat in chats:
+        subprocess.run(["agy", "conversations", "clean", "--yes", chat], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        shutil.rmtree(os.path.join(AGY, "brain", chat))  # clean leaves it behind
+
+
 def google(path, cwd):
     # agy keeps a copy of the audio and of the text: delete them even on failure.
     before = agy_chats()
     try:
         return ask_agy(path, cwd)
     finally:
-        for chat in agy_chats() - before:
-            subprocess.run(["agy", "conversations", "clean", "--yes", chat], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-            shutil.rmtree(os.path.join(AGY, "brain", chat))  # clean leaves it behind
+        forget(agy_chats() - before)
 
 
 def ask_agy(path, cwd):
@@ -117,4 +121,5 @@ if __name__ == "__main__":
     if len(sys.argv) > 1:
         print(json.dumps(whisper(sys.argv[1])))
     else:
+        forget(agy_chats())  # left by a restart in the middle of an audio
         ThreadingHTTPServer(("0.0.0.0", 9300), Handler).serve_forever()
