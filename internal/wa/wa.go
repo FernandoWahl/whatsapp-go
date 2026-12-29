@@ -6,7 +6,9 @@ package wa
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -241,7 +243,12 @@ func (w *WA) setConnected(v bool) {
 func (w *WA) handleEvent(evt any) {
 	switch v := evt.(type) {
 	case *events.Message:
+		id, content := w.editOf(v) // needs the chat address as received
 		v.Info.Chat = w.storedChat(v.Info.Chat)
+		if content != nil {
+			w.applyEdit(v.Info, id, content)
+			return
+		}
 		w.storeMessage(v)
 	case *events.MediaRetry:
 		w.handleReupload(v)
@@ -292,6 +299,50 @@ func (w *WA) storeMessage(v *events.Message) {
 		Text:      text,
 	})
 	w.saveMedia(v.Info.Chat.String(), v.Info.ID, v.Message)
+}
+
+// editOf returns the id of the message that v edits and its new content, which
+// is nil when v is not an edit. WhatsApp sends edits both plain and encrypted.
+func (w *WA) editOf(v *events.Message) (id string, content *waE2E.Message) {
+	m := v.Message
+	if enc := m.GetSecretEncryptedMessage(); enc.GetSecretEncType() == waE2E.SecretEncryptedMessage_MESSAGE_EDIT {
+		dec, err := w.cli().DecryptSecretEncryptedMessage(context.Background(), v)
+		if err != nil {
+			log.Printf("abrir edição de mensagem: %v", err)
+			return "", nil
+		}
+		m = (&events.Message{RawMessage: dec}).UnwrapRaw().Message
+		id, content = enc.GetTargetMessageKey().GetID(), m
+	}
+	if p := m.GetProtocolMessage(); p.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT {
+		id, content = p.GetKey().GetID(), p.GetEditedMessage()
+	}
+	return id, content
+}
+
+// applyEdit replaces the text of a stored message. The id comes from the
+// sender, so only the author of the original may change it.
+func (w *WA) applyEdit(info types.MessageInfo, id string, content *waE2E.Message) {
+	text := textOf(content)
+	if text == "" {
+		return
+	}
+	chat := info.Chat.String()
+	author, mine, err := w.db.MessageAuthor(chat, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+	ctx := context.Background()
+	if err == nil && (mine != info.IsFromMe || !mine && w.sameChat(ctx, author) != w.sameChat(ctx, info.Sender.String())) {
+		log.Print("edição ignorada: não veio do autor da mensagem")
+		return
+	}
+	if err == nil {
+		err = w.db.EditMessage(chat, id, text)
+	}
+	if err != nil {
+		log.Printf("gravar edição: %v", err)
+	}
 }
 
 // storeHistory mirrors the backlog WhatsApp delivers on pairing (and on some

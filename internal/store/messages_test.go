@@ -119,3 +119,35 @@ func TestFilters(t *testing.T) {
 		t.Errorf("before: %+v %v", got, err)
 	}
 }
+
+// Paging by the time of the last message must not skip others of that second.
+func TestPagingKeepsSameSecond(t *testing.T) {
+	db := newDB(t)
+	for i, ts := range []int64{100, 200, 200, 200, 300} {
+		if err := db.SaveMessage(Message{ChatJID: "a", MsgID: string(rune('0' + i)), Timestamp: ts, Text: "jantar"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, page := range map[string]func(before int64) ([]Message, error){
+		"GetMessages":    func(b int64) ([]Message, error) { return db.GetMessages("a", b, 2) },
+		"SearchMessages": func(b int64) ([]Message, error) { return db.SearchMessages("jantar", Filter{Before: b}, 2) },
+	} {
+		ids, before := "", int64(0)
+		for {
+			msgs, err := page(before)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(msgs) == 0 {
+				break
+			}
+			for _, m := range msgs {
+				ids += m.MsgID
+			}
+			before = msgs[len(msgs)-1].Timestamp
+		}
+		if ids != "43210" {
+			t.Errorf("%s: %q", name, ids)
+		}
+	}
+}

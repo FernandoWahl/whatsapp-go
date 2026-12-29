@@ -3,6 +3,13 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.4.4 - 2026-12-29
+
+- Reading or searching page by page no longer skips messages sent in the same
+  second; a page may go slightly past its limit
+- Edited messages now show their new text. Edits received before this version
+  are not recovered
+
 ## 0.4.3 - 2026-12-29
 
 Security release; upgrading is recommended.

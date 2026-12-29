@@ -34,6 +34,19 @@ func (db *DB) SaveMessage(m Message) error {
 	return err
 }
 
+// EditMessage replaces the text of a stored message.
+func (db *DB) EditMessage(chatJID, msgID, text string) error {
+	_, err := db.Exec(`UPDATE messages SET text = ? WHERE chat_jid = ? AND msg_id = ?`, text, chatJID, msgID)
+	return err
+}
+
+// MessageAuthor returns who sent a stored message, or sql.ErrNoRows.
+func (db *DB) MessageAuthor(chatJID, msgID string) (sender string, fromMe bool, err error) {
+	err = db.QueryRow(`SELECT COALESCE(sender_jid, ''), from_me FROM messages WHERE chat_jid = ? AND msg_id = ?`,
+		chatJID, msgID).Scan(&sender, &fromMe)
+	return sender, fromMe, err
+}
+
 // Filter narrows a search; zero fields do not filter.
 type Filter struct {
 	ChatJID       string
@@ -41,7 +54,8 @@ type Filter struct {
 }
 
 // SearchMessages runs an FTS5 query over message text, newest first. Text that
-// is not valid FTS5 syntax ("tudo bem?") is searched as plain words.
+// is not valid FTS5 syntax ("tudo bem?") is searched as plain words. Like
+// GetMessages, it may go past limit to finish the last second.
 func (db *DB) SearchMessages(query string, f Filter, limit int) ([]Message, error) {
 	msgs, err := db.searchFTS(query, f, limit)
 	if err != nil {
@@ -61,9 +75,11 @@ func quoteFTS(q string) string {
 func (db *DB) searchFTS(query string, f Filter, limit int) ([]Message, error) {
 	rows, err := db.Query(
 		`SELECT `+messageCols+`
-		 FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
-		 WHERE messages_fts MATCH ? AND (? = '' OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?
-		 ORDER BY m.ts DESC LIMIT ?`,
+		 FROM (SELECT m.rowid AS id, RANK() OVER (ORDER BY m.ts DESC) AS pos
+		       FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
+		       WHERE messages_fts MATCH ? AND (? = '' OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?) h
+		 JOIN messages m ON m.rowid = h.id
+		 WHERE h.pos <= ? ORDER BY m.ts DESC, m.rowid DESC`,
 		query, f.ChatJID, f.ChatJID, f.After, orMax(f.Before), limit)
 	if err != nil {
 		return nil, err
@@ -79,12 +95,16 @@ func orMax(ts int64) int64 {
 }
 
 // GetMessages returns the most recent messages of a chat, newest first. A
-// non-zero before keeps only the ones sent before that time.
+// non-zero before keeps only the ones sent before that time. It may go past
+// limit to finish the last second: the next page starts before it, so messages
+// left out would never be seen.
 func (db *DB) GetMessages(chatJID string, before int64, limit int) ([]Message, error) {
 	rows, err := db.Query(
 		`SELECT `+messageCols+`
-		 FROM messages m WHERE chat_jid = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
-		chatJID, orMax(before), limit)
+		 FROM messages m WHERE chat_jid = ?1 AND ts < ?2 AND ts >= COALESCE(
+			(SELECT ts FROM messages WHERE chat_jid = ?1 AND ts < ?2 ORDER BY ts DESC LIMIT 1 OFFSET ?3), ts)
+		 ORDER BY ts DESC, rowid DESC`,
+		chatJID, orMax(before), limit-1)
 	if err != nil {
 		return nil, err
 	}

@@ -102,8 +102,8 @@ CREATE TABLE IF NOT EXISTS chat_names (
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
   USING fts5(text, content='messages', content_rowid='rowid');
 
--- Keep the index in step. Only the text of a message changes, when an audio is
--- transcribed; messages are never deleted.
+-- Keep the index in step. Only the text of a message changes, when it is edited
+-- or an audio is transcribed; messages are never deleted.
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
   INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
 END;

@@ -265,3 +265,47 @@ func TestHistoryKeepsMediaKeys(t *testing.T) {
 		t.Error("unavailable")
 	}
 }
+
+func TestEditReplacesTextOnlyForTheAuthor(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := types.NewJID("1", types.GroupServer)
+	ana, bia := types.NewJID("5511988887777", types.DefaultUserServer), types.NewJID("5511977776666", types.DefaultUserServer)
+	send := func(from types.JID, mine bool, id string, m *waE2E.Message) {
+		w.handleEvent((&events.Message{RawMessage: m, Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: from, IsFromMe: mine, IsGroup: true},
+			ID:            id, Timestamp: time.Unix(100, 0),
+		}}).UnwrapRaw())
+	}
+	edit := func(id, text string) *waE2E.Message {
+		return w.client.BuildEdit(chat, id, &waE2E.Message{Conversation: proto.String(text)})
+	}
+	check := func(want string) {
+		t.Helper()
+		if got, err := db.GetMessages(chat.String(), 0, 10); err != nil || len(got) != 1 || got[0].Text != want {
+			t.Fatalf("esperava só %q: %+v %v", want, got, err)
+		}
+	}
+	anaPhone := ana
+	anaPhone.Device = 3 // the edit may come from another of the author's devices
+	send(ana, false, "a", &waE2E.Message{Conversation: proto.String("às 15h")})
+	send(anaPhone, false, "e1", edit("a", "às 17h"))
+	check("às 17h")
+	send(bia, false, "e2", edit("a", "forjada"))
+	send(bia, true, "e3", edit("a", "forjada"))
+	send(ana, false, "e4", edit("desconhecida", "nada"))
+	check("às 17h")
+	if hits, err := db.SearchMessages("17h", store.Filter{}, 5); err != nil || len(hits) != 1 {
+		t.Fatalf("busca pelo texto novo: %+v %v", hits, err)
+	}
+	if hits, err := db.SearchMessages("15h", store.Filter{}, 5); err != nil || len(hits) != 0 {
+		t.Fatalf("busca pelo texto antigo: %+v %v", hits, err)
+	}
+}
