@@ -71,7 +71,7 @@ func TestMCP(t *testing.T) {
 	if len(list.Result.Tools) != ToolCount {
 		t.Errorf("%d ferramentas, ToolCount = %d", len(list.Result.Tools), ToolCount)
 	}
-	readOnly := map[string]bool{"search_messages": true, "list_chats": true, "get_messages": true}
+	readOnly := map[string]bool{"search_messages": true, "list_chats": true, "get_messages": true, "get_media": true}
 	for _, x := range list.Result.Tools {
 		if a := x.Annotations; a.Title == "" || a.ReadOnlyHint != readOnly[x.Name] || a.DestructiveHint != (x.Name == "update_group_participants") {
 			t.Errorf("%s: anotações %+v", x.Name, a)

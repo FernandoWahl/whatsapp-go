@@ -17,6 +17,7 @@ import (
 	"github.com/FernandoWahl/whatsapp-go/internal/mcp"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
 	"github.com/FernandoWahl/whatsapp-go/internal/ui"
+	"github.com/FernandoWahl/whatsapp-go/internal/wa"
 )
 
 func render(w http.ResponseWriter, t *template.Template, data any) {
@@ -126,9 +127,16 @@ func (web *Web) overview(w http.ResponseWriter, r *http.Request) {
 	if tok != "" {
 		tok = "wamcp_" + strings.Repeat("•", 28) + tok[len(tok)-4:]
 	}
+	counts, err := web.db.TranscriptCounts()
+	if err != nil {
+		fail(w, "contar transcrições", err)
+		return
+	}
 	render(w, overviewTmpl, map[string]any{
 		"S": s, "MCP": web.host() + "/mcp", "Token": tok,
 		"Minimal": mcp.Minimal(web.db), "Tools": mcp.ToolCount,
+		"Transcriber": web.wa.TranscriberURL != "", "Mode": web.wa.Transcription(),
+		"Whisper": counts["whisper"], "Google": counts["google"], "Waiting": counts[store.ByNone],
 	})
 }
 
@@ -154,6 +162,19 @@ func (web *Web) setToolset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := web.db.SetConfig(mcp.ConfigToolset, v); err != nil {
+		fail(w, "gravar a configuração", err)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (web *Web) setTranscription(w http.ResponseWriter, r *http.Request) {
+	v := r.PostFormValue("mode")
+	if v != wa.TranscribeOff && v != wa.TranscribeLocal && v != wa.TranscribeGoogle {
+		http.Error(w, "modo inválido", http.StatusBadRequest)
+		return
+	}
+	if err := web.db.SetConfig(wa.ConfigTranscription, v); err != nil {
 		fail(w, "gravar a configuração", err)
 		return
 	}
@@ -279,8 +300,13 @@ type chatRow struct {
 }
 
 type bubble struct {
-	Text, Who, Time, Day string
-	Mine, Hit            bool
+	Text           template.HTML
+	Who, Time, Day string
+	Media, ID      string // Media is the kind of file, "" if none
+	By             string // who transcribed the audio
+	Seconds        uint32 // audio only, as is Bars
+	Length, Bars   string // "1:05"; "3,40,12"
+	Mine, Hit      bool
 }
 
 func (web *Web) messages(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +323,7 @@ func (web *Web) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row := func(jid, name, preview string, ts int64) chatRow {
-		c := chatRow{JID: jid, Name: name, Preview: preview, When: shortTime(ts), Initial: "?"}
+		c := chatRow{JID: jid, Name: name, Preview: plainLinks(preview), When: shortTime(ts), Initial: "?"}
 		for _, x := range strings.TrimLeft(name, "+") {
 			c.Initial = strings.ToUpper(string(x))
 			break
@@ -356,7 +382,21 @@ func (web *Web) bubbles(ctx context.Context, msgs []store.Message, group bool, h
 	day := ""
 	for _, m := range msgs {
 		t := time.Unix(m.Timestamp, 0).In(saoPaulo)
-		b := bubble{Text: m.Text, Mine: m.FromMe, Time: t.Format("15:04"), Hit: hit != "" && m.MsgID == hit}
+		text := m.Text
+		b := bubble{Mine: m.FromMe, Time: t.Format("15:04"), Hit: hit != "" && m.MsgID == hit, Media: m.Media, ID: m.MsgID,
+			By: map[string]string{"whisper": "Whisper", "google": "Google"}[m.TranscriptBy]}
+		if m.Media == "foto" || m.Media == "figurinha" || m.Media == "áudio" { // shown in place of the label
+			text = strings.TrimSpace(strings.TrimPrefix(m.Text, "["+m.Media+"]"))
+		}
+		if m.Media == "áudio" {
+			secs, bars, err := web.wa.AudioInfo(m.ChatJID, m.MsgID)
+			if err != nil {
+				log.Printf("ler a duração do áudio: %v", err) // it still plays
+			}
+			b.Seconds, b.Length = secs, fmt.Sprintf("%d:%02d", secs/60, secs%60)
+			b.Bars = strings.Trim(strings.ReplaceAll(fmt.Sprint(bars), " ", ","), "[]")
+		}
+		b.Text = linkify(text)
 		if d := t.Format("02/01/2006"); d != day {
 			day, b.Day = d, d
 		}

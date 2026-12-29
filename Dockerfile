@@ -6,9 +6,10 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /whatsapp-go .
 
-# Minimal runtime: CA certs + /tmp, nothing else. Runs as root so it can write
-# the mounted /data volume without uid juggling (home-server, behind a proxy).
-FROM gcr.io/distroless/static-debian12
+# Small runtime with poppler, which reads PDFs. Runs as root so it can write the
+# mounted /data volume without uid juggling (home-server, behind a proxy).
+FROM alpine:3
+RUN apk add --no-cache ca-certificates poppler-utils
 COPY --from=build /whatsapp-go /whatsapp-go
 VOLUME ["/data"]
 EXPOSE 9200

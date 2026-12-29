@@ -101,7 +101,12 @@ var overviewTmpl = tmpl("overview", ui.Page("Visão geral", "/", `
    <button name="toolset" value="full" aria-pressed="{{not .Minimal}}">full</button>
   </form></div>
  <div class="row"><div><b>Busca no histórico (FTS5)</b><div class="d"><span data-s="Messages">{{.S.Messages}}</span> mensagens indexadas em <span data-s="Chats">{{.S.Chats}}</span> conversas</div></div><span class="tag">Ativa</span></div>
- <div class="row"><div><b>Transcrição de áudios</b><div class="d">torna notas de voz buscáveis; ainda não implementada</div></div><span class="tag off">Indisponível</span></div>
+ <div class="row"><div><b>Transcrição de áudios</b><div class="d">{{if .Transcriber}}torna os áudios buscáveis; “com Google” melhora o texto, mas envia todos os áudios a ele<br>{{.Google}} pelo Google · {{.Whisper}} pelo Whisper · {{.Waiting}} na fila{{else}}serviço de transcrição não configurado{{end}}</div></div>
+  {{if .Transcriber}}<form class="seg" method="post" action="/settings/transcription">
+   <button name="mode" value="off" aria-pressed="{{eq .Mode "off"}}">desligada</button>
+   <button name="mode" value="local" aria-pressed="{{eq .Mode "local"}}">só local</button>
+   <button name="mode" value="google" aria-pressed="{{eq .Mode "google"}}">com Google</button>
+  </form>{{else}}<span class="tag off">Indisponível</span>{{end}}</div>
 </div>
 <script>
 const rv=document.getElementById('reveal'),tk=document.getElementById('tok');
@@ -202,13 +207,32 @@ var messagesTmpl = tmpl("messages", ui.Page("Mensagens", "/messages", `
   <div class="h"><span>{{.Name}}</span><a href="/messages?q={{.Q}}{{if .Fav}}&amp;fav=1{{end}}">Fechar</a></div>
   <div class="msgs" id="msgs" tabindex="0" aria-label="Conversa">
   {{if .Older}}<a class="older" href="/messages?chat={{.Cur}}&amp;q={{.Q}}&amp;at={{.Older}}{{if .Fav}}&amp;fav=1{{end}}">Ver mensagens anteriores</a>{{end}}
-  {{range .Msgs}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}<div class="m{{if .Mine}} me{{end}}{{if .Hit}} hit{{end}}">{{if .Who}}<span class="f">{{.Who}}</span>{{end}}{{.Text}}<time>{{.Time}}</time></div>
+  {{range .Msgs}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}<div class="m{{if .Mine}} me{{end}}{{if .Hit}} hit{{end}}">{{if .Who}}<span class="f">{{.Who}}</span>{{end}}{{$src := printf "/media?chat=%s&m=%s" (urlquery $.Cur) (urlquery .ID)}}{{if or (eq .Media "foto") (eq .Media "figurinha")}}<a class="pic" href="{{$src}}" target="_blank"><img loading="lazy" src="{{$src}}" alt="{{.Media}}" onerror="this.replaceWith('['+this.alt+' indisponível]')"></a>{{else if eq .Media "áudio"}}<div class="au" data-bars="{{.Bars}}"><button type="button" class="pl" aria-label="Reproduzir"></button><input type="range" min="0" max="{{or .Seconds 1}}" step="0.1" value="0" aria-label="Posição no áudio"><span class="t">{{.Length}}</span><button type="button" class="sp" aria-label="Velocidade">1×</button><audio preload="none" src="{{$src}}"></audio></div>{{end}}{{.Text}}{{if or (eq .Media "documento") (eq .Media "vídeo")}} <a class="open" href="{{$src}}" target="_blank">Abrir</a>{{end}}<time>{{if .By}}transcrito por {{.By}} · {{end}}{{.Time}}</time></div>
   {{else}}<div class="empty">Nenhuma mensagem salva desta conversa. As novas aparecem aqui conforme chegarem.</div>{{end}}
   {{if .Newer}}<a class="older" href="/messages?chat={{.Cur}}&amp;q={{.Q}}&amp;at={{.Newer}}{{if .Fav}}&amp;fav=1{{end}}">Ver mensagens mais recentes</a>{{end}}
   </div>
   <script>
   const box=document.getElementById('msgs'),hit=box.querySelector('.hit');
   if(hit)hit.scrollIntoView({block:'center'});else if(!{{if .Newer}}true{{else}}false{{end}})box.scrollTop=box.scrollHeight;
+  const clock=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+  box.querySelectorAll('.au').forEach(el=>{
+   const a=el.querySelector('audio'),pos=el.querySelector('input'),pl=el.querySelector('.pl'),sp=el.querySelector('.sp'),t=el.querySelector('.t'),full=t.textContent;
+   const bars=el.dataset.bars?el.dataset.bars.split(',').map(Number):[];
+   if(bars.length){
+    const top=Math.max(...bars,1),svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+bars.length*3+' 28" preserveAspectRatio="none">'+
+     bars.map((v,i)=>{const h=Math.max(3,v/top*28);return '<rect x="'+(i*3+.5)+'" y="'+(28-h)/2+'" width="2" height="'+h+'" rx="1"/>'}).join('')+'</svg>';
+    pos.style.webkitMaskImage=pos.style.maskImage='url("data:image/svg+xml,'+encodeURIComponent(svg)+'")';
+   }else pos.classList.add('flat');
+   const show=()=>{pos.style.setProperty('--p',pos.value/pos.max*100+'%');t.textContent=+pos.value?clock(+pos.value):full;pos.setAttribute('aria-valuetext',clock(+pos.value))};
+   pl.onclick=()=>{if(a.paused)a.play().catch(()=>{});else a.pause()};
+   sp.onclick=()=>{a.defaultPlaybackRate=a.playbackRate={1:1.5,1.5:2,2:1}[a.playbackRate]||1;sp.textContent=String(a.playbackRate).replace('.',',')+'×'};
+   pos.oninput=()=>{a.currentTime=+pos.value;show()};
+   a.onplay=()=>{box.querySelectorAll('audio').forEach(o=>{if(o!==a)o.pause()});pl.classList.add('on');pl.setAttribute('aria-label','Pausar')};
+   a.onpause=()=>{pl.classList.remove('on');pl.setAttribute('aria-label','Reproduzir')};
+   a.ontimeupdate=()=>{pos.value=a.currentTime;show()};
+   a.onended=()=>{pos.value=0;show()};
+   a.onerror=()=>{el.replaceWith('[áudio indisponível] ')};
+  });
   document.querySelector('.it.on')?.scrollIntoView({block:'nearest'});
   </script>
  {{else}}<div class="empty">Escolha uma conversa ou busque por uma palavra.</div>{{end}}

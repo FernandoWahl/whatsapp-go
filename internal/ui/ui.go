@@ -120,6 +120,22 @@ input[type=password],input[type=search]{width:100%;height:46px;padding:0 14px;fo
 .m.me{align-self:flex-end;background:#DCF3E7;border-color:#DCF3E7;border-radius:14px 4px 14px 14px}
 .m.hit{outline:2px solid var(--accent)}
 .m .f{display:block;font-size:12px;font-weight:600;color:var(--green);margin-bottom:2px}
+.m .pic{display:block;min-height:20px}.m .pic img{display:block;width:240px;max-width:100%;height:200px;object-fit:cover;border-radius:8px;background:#EAEFEC;margin-bottom:4px}
+.m .pic img[alt=figurinha]{width:120px;height:120px;object-fit:contain;background:none}
+.au{display:flex;align-items:center;gap:10px;width:330px;max-width:100%;padding:2px 0 6px}
+.au button{border:0;cursor:pointer;flex:none}
+.au .pl{width:36px;height:36px;border-radius:50%;background:var(--accentd);display:grid;place-items:center}
+.au .pl::before{content:'';width:12px;height:14px;margin-left:3px;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%)}
+.au .pl.on::before{margin-left:0;clip-path:polygon(0 0,35% 0,35% 100%,65% 100%,65% 0,100% 0,100% 100%,0 100%)}
+.au input{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:28px;margin:0;border:0;padding:0;border-radius:0;cursor:pointer;background:linear-gradient(to right,var(--accentd) var(--p,0%),#A9B8B1 var(--p,0%));-webkit-mask-size:100% 100%;mask-size:100% 100%}
+.au input.flat{height:4px;border-radius:2px}
+.au input::-webkit-slider-thumb{-webkit-appearance:none;width:1px;height:28px;background:none}
+.au input::-moz-range-thumb{width:1px;height:28px;border:0;background:none}
+.au:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+.au .t{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:28px;text-align:right}
+.au .sp{font:600 11px/1 inherit;font-family:inherit;color:var(--ink2);background:rgba(17,33,28,.08);border-radius:10px;padding:5px 0;width:34px}
+.m .link{color:var(--green);text-decoration:underline;text-underline-offset:2px}
+.m .open{color:var(--green);font-weight:600}
 .m time{display:block;font-size:11px;color:var(--muted);text-align:right;margin-top:3px}
 .day{align-self:center;font-size:11.5px;color:var(--muted);background:#EAEFEC;padding:4px 11px;border-radius:999px}
 .older{align-self:center;font-size:12.5px;font-weight:600;color:var(--green)}

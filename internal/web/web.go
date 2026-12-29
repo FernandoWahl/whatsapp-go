@@ -57,7 +57,9 @@ func (web *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /connector/revoke", web.guard(web.revokeClient))
 	mux.HandleFunc("POST /connector/token/{action}", web.guard(web.connectorToken))
 	mux.HandleFunc("POST /settings/toolset", web.guard(web.setToolset))
+	mux.HandleFunc("POST /settings/transcription", web.guard(web.setTranscription))
 	mux.HandleFunc("GET /messages", web.guard(web.messages))
+	mux.HandleFunc("GET /media", web.guard(web.media))
 }
 
 // --- auth --------------------------------------------------------------------

@@ -50,7 +50,7 @@ func TestOwnerPages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, p := range []string{"/", "/stats", "/connector", "/messages", "/pair"} {
+	for _, p := range []string{"/", "/stats", "/connector", "/messages", "/media?chat=a&m=b", "/pair"} {
 		if rec := do("GET", p, nil, false); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
 			t.Errorf("%s sem sessão: %d", p, rec.Code)
 		}
@@ -117,6 +117,25 @@ func TestOwnerPages(t *testing.T) {
 	if mcpWith(second) != 401 {
 		t.Error("token aceito depois de desativar")
 	}
+
+	for id, kind := range map[string]string{"F1": "foto", "D1": "documento"} {
+		const chat = "5511900001111@s.whatsapp.net"
+		if err := db.SaveMessage(store.Message{ChatJID: chat, MsgID: id, Timestamp: 50, Text: "[" + kind + "] praia.pdf"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SaveMedia(chat, id, kind, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := do("GET", "/messages?chat=5511900001111@s.whatsapp.net", nil, true).Body.String()
+	for _, want := range []string{`src="/media?chat=5511900001111%40s.whatsapp.net&amp;m=F1"`, `</a>praia.pdf`, `[documento] praia.pdf <a class="open"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("conversa com mídia sem %q", want)
+		}
+	}
+	if rec := do("GET", "/media?chat=x&m=y", nil, true); rec.Code != http.StatusNotFound {
+		t.Errorf("mídia inexistente: %d", rec.Code)
+	}
 }
 
 func TestFormatting(t *testing.T) {
@@ -128,6 +147,17 @@ func TestFormatting(t *testing.T) {
 	for in, want := range map[int]string{0: "0", 999: "999", 48213: "48.213", 1234567: "1.234.567"} {
 		if got := thousands(in); got != want {
 			t.Errorf("thousands(%d) = %q", in, got)
+		}
+	}
+}
+
+func TestSafeType(t *testing.T) {
+	for sent, want := range map[string]string{
+		"image/jpeg": "inline", "audio/ogg; codecs=opus": "inline", "application/pdf": "inline",
+		"text/html": "attachment", "image/svg+xml": "attachment", "IMAGE/SVG+XML": "attachment", "": "attachment", "x\r\ny": "attachment",
+	} {
+		if ct, got := safeType(sent); got != want || got == "attachment" && ct != "application/octet-stream" {
+			t.Errorf("%q: %s %s", sent, ct, got)
 		}
 	}
 }

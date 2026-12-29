@@ -16,7 +16,14 @@ type Message struct {
 	FromMe    bool
 	Timestamp int64
 	Text      string
+	// Filled only when reading.
+	Media        string // kind of file that can be downloaded, "" if none
+	TranscriptBy string // service that turned the audio into text, "" if none
 }
+
+const messageCols = `m.chat_jid, m.msg_id, m.sender_jid, m.push_name, m.from_me, m.ts, m.text,
+	COALESCE((SELECT kind FROM media d WHERE d.chat_jid = m.chat_jid AND d.msg_id = m.msg_id), ''),
+	COALESCE((SELECT transcript_by FROM media d WHERE d.chat_jid = m.chat_jid AND d.msg_id = m.msg_id), '')`
 
 // SaveMessage stores a message, ignoring duplicates (same chat + id).
 func (db *DB) SaveMessage(m Message) error {
@@ -53,7 +60,7 @@ func quoteFTS(q string) string {
 
 func (db *DB) searchFTS(query string, f Filter, limit int) ([]Message, error) {
 	rows, err := db.Query(
-		`SELECT m.chat_jid, m.msg_id, m.sender_jid, m.push_name, m.from_me, m.ts, m.text
+		`SELECT `+messageCols+`
 		 FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
 		 WHERE messages_fts MATCH ? AND (? = '' OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?
 		 ORDER BY m.ts DESC LIMIT ?`,
@@ -75,8 +82,8 @@ func orMax(ts int64) int64 {
 // non-zero before keeps only the ones sent before that time.
 func (db *DB) GetMessages(chatJID string, before int64, limit int) ([]Message, error) {
 	rows, err := db.Query(
-		`SELECT chat_jid, msg_id, sender_jid, push_name, from_me, ts, text
-		 FROM messages WHERE chat_jid = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
+		`SELECT `+messageCols+`
+		 FROM messages m WHERE chat_jid = ? AND ts < ? ORDER BY ts DESC, rowid DESC LIMIT ?`,
 		chatJID, orMax(before), limit)
 	if err != nil {
 		return nil, err
@@ -88,7 +95,7 @@ func (db *DB) GetMessages(chatJID string, before int64, limit int) ([]Message, e
 // to limit after it, oldest first. ts 0 means the latest ones.
 func (db *DB) MessagesAround(chatJID string, ts int64, limit int) (msgs []Message, hasOlder, hasNewer bool, err error) {
 	ts = orMax(ts)
-	const cols = `SELECT chat_jid, msg_id, sender_jid, push_name, from_me, ts, text FROM messages WHERE chat_jid = ? AND `
+	const cols = `SELECT ` + messageCols + ` FROM messages m WHERE chat_jid = ? AND `
 	page := func(where string) ([]Message, bool, error) {
 		rows, err := db.Query(cols+where, chatJID, ts, limit+1)
 		if err != nil {
@@ -186,7 +193,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var m Message
 		var fromMe int
 		var sender, push, text sql.NullString
-		if err := rows.Scan(&m.ChatJID, &m.MsgID, &sender, &push, &fromMe, &m.Timestamp, &text); err != nil {
+		if err := rows.Scan(&m.ChatJID, &m.MsgID, &sender, &push, &fromMe, &m.Timestamp, &text, &m.Media, &m.TranscriptBy); err != nil {
 			return nil, err
 		}
 		m.SenderJID, m.PushName, m.Text = sender.String, push.String, text.String

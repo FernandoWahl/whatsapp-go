@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -54,6 +55,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("whatsapp: %v", err)
 	}
+	waClient.MediaDir = filepath.Join(filepath.Dir(dbPath), "media")
+	bg, stop := context.WithCancel(context.Background())
+	defer stop()
+	waClient.TranscriberURL = strings.TrimRight(env("TRANSCRIBER_URL", ""), "/")
+	go waClient.RunArchive(bg)
+	go waClient.RunTranscription(bg)
 	if err := waClient.Start(context.Background()); err != nil {
 		log.Printf("whatsapp start (segue servindo p/ parear): %v", err)
 	}
@@ -84,6 +91,7 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	stop()
 	log.Println("encerrando: checkpoint do WAL e fechando")
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()

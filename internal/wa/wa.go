@@ -34,12 +34,21 @@ type WA struct {
 	client    *whatsmeow.Client // guarded by mu; use cli()
 	db        *store.DB
 
+	// MediaDir is where files are archived; empty keeps none. Set before Start.
+	MediaDir string
+
+	// TranscriberURL is the transcriber service; empty means none. Set before Start.
+	TranscriberURL string
+
 	mu        sync.RWMutex
 	qr        string // latest QR code, empty once paired/connected
 	connected bool
 	pairing   bool // a QR pairing session is currently active
 	syncPct   int  // last history-sync progress reported by WhatsApp
 	syncAt    time.Time
+	reuploads map[string][]chan *events.MediaRetry // by message id
+
+	downloads chan struct{} // limits simultaneous downloads
 }
 
 // New builds the client, sharing the app's SQLite DB for the whatsmeow session.
@@ -57,7 +66,7 @@ func New(db *store.DB) (*WA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get device: %w", err)
 	}
-	w := &WA{container: container, db: db}
+	w := &WA{container: container, db: db, reuploads: map[string][]chan *events.MediaRetry{}, downloads: make(chan struct{}, 3)}
 	w.client = w.newClient(device)
 	return w, nil
 }
@@ -212,6 +221,8 @@ func (w *WA) handleEvent(evt any) {
 	case *events.Message:
 		v.Info.Chat = w.storedChat(v.Info.Chat)
 		w.storeMessage(v)
+	case *events.MediaRetry:
+		w.handleReupload(v)
 	case *events.HistorySync:
 		w.mu.Lock()
 		w.syncPct, w.syncAt = int(v.Data.GetProgress()), time.Now()
@@ -258,12 +269,14 @@ func (w *WA) storeMessage(v *events.Message) {
 		Timestamp: v.Info.Timestamp.Unix(),
 		Text:      text,
 	})
+	w.saveMedia(v.Info.Chat.String(), v.Info.ID, v.Message)
 }
 
 // storeHistory mirrors the backlog WhatsApp delivers on pairing (and on some
 // reconnects) into the message store.
 func (w *WA) storeHistory(hs *waHistorySync.HistorySync) {
 	skipped := 0
+	chats := map[types.JID]types.JID{} // the address each chat is stored under
 	for _, conv := range hs.GetConversations() {
 		w.saveName(conv.GetID(), conv.GetName())
 		for _, hm := range conv.GetMessages() {
@@ -277,6 +290,12 @@ func (w *WA) storeHistory(hs *waHistorySync.HistorySync) {
 				skipped++
 				continue
 			}
+			chat, ok := chats[evt.Info.Chat]
+			if !ok {
+				chat = w.storedChat(evt.Info.Chat)
+				chats[evt.Info.Chat] = chat
+			}
+			evt.Info.Chat = chat
 			w.storeMessage(evt)
 		}
 	}

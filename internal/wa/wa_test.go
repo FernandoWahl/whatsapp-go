@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -150,7 +151,7 @@ func TestHistoryKeepsWrappedAndMedia(t *testing.T) {
 		ID: proto.String(chat), Name: proto.String("Futebol"),
 		Messages: []*waHistorySync.HistorySyncMsg{
 			msg("a", &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{Conversation: proto.String("temporária")}}}),
-			msg("b", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("praia")}}),
+			msg("b", &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("praia"), MediaKey: []byte("k"), DirectPath: proto.String("/p"), Mimetype: proto.String("image/jpeg"), JPEGThumbnail: []byte("miniatura")}}),
 			msg("c", &waE2E.Message{AudioMessage: &waE2E.AudioMessage{}}),
 			msg("d", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("x")}}),
 		},
@@ -215,5 +216,52 @@ func TestStoredChatKeepsOneConversation(t *testing.T) {
 	}
 	if got := w.storedChat(lid); got != lid {
 		t.Fatalf("lid: %s", got)
+	}
+}
+
+func TestHistoryKeepsMediaKeys(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chat = "1@g.us"
+	sync := func(path string) {
+		w.storeHistory(&waHistorySync.HistorySync{Conversations: []*waHistorySync.Conversation{{ID: proto.String(chat), Messages: []*waHistorySync.HistorySyncMsg{{Message: &waWeb.WebMessageInfo{
+			Key:         &waCommon.MessageKey{RemoteJID: proto.String(chat), ID: proto.String("b"), FromMe: proto.Bool(false)},
+			Participant: proto.String("5511988887777@s.whatsapp.net"),
+			Message: &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+				MediaKey: []byte("k"), DirectPath: proto.String(path), JPEGThumbnail: []byte("miniatura"),
+			}}}},
+		}}}}}})
+	}
+	// A marker saved before keys were kept gains its key when paired again.
+	w.save(store.Message{ChatJID: chat, MsgID: "b", SenderJID: "5511988887777@s.whatsapp.net", Text: "[foto]"})
+	sync("/velho")
+	sync("/novo")
+	if n, _ := db.CountMessages(); n != 1 {
+		t.Fatalf("%d mensagens", n)
+	}
+	ref, err := db.GetMedia(chat, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &waE2E.Message{}
+	if err := proto.Unmarshal(ref.Proto, m); err != nil {
+		t.Fatal(err)
+	}
+	im := m.GetImageMessage()
+	if ref.Kind != "foto" || string(im.GetMediaKey()) != "k" || im.GetDirectPath() != "/novo" || im.JPEGThumbnail != nil {
+		t.Fatalf("%s %+v", ref.Kind, im)
+	}
+	if msgs, _ := db.GetMessages(chat, 0, 1); msgs[0].Media != "foto" {
+		t.Fatalf("%+v", msgs[0])
+	}
+	if !unavailable(fmt.Errorf("x: %w", whatsmeow.ErrMediaDownloadFailedWith410)) || !unavailable(whatsmeow.ErrInvalidMediaEncSHA256) || unavailable(whatsmeow.ErrNoURLPresent) || unavailable(nil) {
+		t.Error("unavailable")
 	}
 }

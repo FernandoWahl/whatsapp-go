@@ -6,6 +6,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	_ "modernc.org/sqlite" // pure-Go driver, driver name "sqlite", FTS5 built in
 )
@@ -68,7 +69,7 @@ CREATE TABLE IF NOT EXISTS config (
   value TEXT NOT NULL
 );
 
--- Mirror of WhatsApp messages (text only), append-only, for search & reading.
+-- Mirror of WhatsApp messages, for search & reading. Media is a label in text.
 CREATE TABLE IF NOT EXISTS messages (
   rowid      INTEGER PRIMARY KEY AUTOINCREMENT,
   chat_jid   TEXT NOT NULL,
@@ -82,6 +83,15 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_jid, ts);
 
+-- What is needed to download the file of a media message.
+CREATE TABLE IF NOT EXISTS media (
+  chat_jid TEXT NOT NULL,
+  msg_id   TEXT NOT NULL,
+  kind     TEXT NOT NULL,
+  proto    BLOB NOT NULL,             -- waE2E.Message with the media part only
+  PRIMARY KEY (chat_jid, msg_id)
+) WITHOUT ROWID;
+
 -- Names of groups and chats, as WhatsApp reports them.
 CREATE TABLE IF NOT EXISTS chat_names (
   jid  TEXT PRIMARY KEY,
@@ -92,11 +102,35 @@ CREATE TABLE IF NOT EXISTS chat_names (
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
   USING fts5(text, content='messages', content_rowid='rowid');
 
--- Keep the index in step. Messages are append-only, so insert is enough.
+-- Keep the index in step. Only the text of a message changes, when an audio is
+-- transcribed; messages are never deleted.
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
   INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
 END;
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+  INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
 `
-	_, err := db.Exec(schema)
-	return err
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	// Columns added after the table was first released.
+	for _, col := range []string{
+		`state TEXT NOT NULL DEFAULT ''`,         // see SetMediaState
+		`transcript_by TEXT NOT NULL DEFAULT ''`, // see SetTranscript
+		`attempts INTEGER NOT NULL DEFAULT 0`,    // failed transcriptions
+	} {
+		name, _, _ := strings.Cut(col, " ")
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = ?`, name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE media ADD COLUMN ` + col); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
