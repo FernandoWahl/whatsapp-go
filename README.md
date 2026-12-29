@@ -67,11 +67,13 @@ Depois do login, escolha **com Google** na **Visão geral**. Nesse modo, **todos
 
 | Ferramenta | O que faz | Conjunto |
 |---|---|---|
-| `list_chats` | Lista conversas, por nome ou favoritas | mínimo |
+| `list_chats` | Lista conversas, por nome, favoritas ou à espera de resposta | mínimo |
 | `get_messages` | Lê uma conversa | mínimo |
-| `search_messages` | Busca em todas as mensagens | mínimo |
+| `search_messages` | Busca em todas as mensagens, ou lista as que chegaram desde uma data | mínimo |
 | `get_media` | Abre foto, PDF ou arquivo de texto | mínimo |
-| `send_message` | Envia uma mensagem de texto | mínimo |
+| `get_profile` | Mostra foto e dados de uma pessoa ou grupo | mínimo |
+| `send_message` | Envia uma mensagem de texto, citando outra se quiser | mínimo |
+| `react_to_message` | Reage a uma mensagem com um emoji | mínimo |
 | `create_group` | Cria um grupo | completo |
 | `update_group_participants` | Adiciona, remove, promove ou rebaixa participantes | completo |
 

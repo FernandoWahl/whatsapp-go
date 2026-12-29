@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -307,6 +308,9 @@ type bubble struct {
 	Seconds        uint32 // audio only, as is Bars
 	Length, Bars   string // "1:05"; "3,40,12"
 	Mine, Hit      bool
+	Quote          string // text of the message this one answers
+	QuoteWho       string
+	Deleted        bool
 }
 
 func (web *Web) messages(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +337,7 @@ func (web *Web) messages(w http.ResponseWriter, r *http.Request) {
 		}
 		return c
 	}
-	chats, err := web.wa.FindChats(ctx, q, fav, 500)
+	chats, err := web.wa.FindChats(ctx, q, fav, false, 500)
 	if err != nil {
 		fail(w, "listar conversas", err)
 		return
@@ -396,7 +400,13 @@ func (web *Web) bubbles(ctx context.Context, msgs []store.Message, group bool, h
 			b.Seconds, b.Length = secs, fmt.Sprintf("%d:%02d", secs/60, secs%60)
 			b.Bars = strings.Trim(strings.ReplaceAll(fmt.Sprint(bars), " ", ","), "[]")
 		}
-		b.Text = linkify(text)
+		b.Text, b.Deleted = linkify(text), m.Deleted
+		if m.ReplyTo != "" {
+			b.Quote = cmp.Or(m.ReplyText, "mensagem")
+			if m.ReplyFrom != "" {
+				b.QuoteWho = web.wa.ChatName(ctx, m.ReplyFrom)
+			}
+		}
 		if d := t.Format("02/01/2006"); d != day {
 			day, b.Day = d, d
 		}

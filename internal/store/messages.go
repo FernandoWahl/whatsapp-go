@@ -16,21 +16,24 @@ type Message struct {
 	FromMe    bool
 	Timestamp int64
 	Text      string
+	// The message this one answers, as quoted in it; empty when it is not a reply.
+	ReplyTo, ReplyFrom, ReplyText string
 	// Filled only when reading.
+	Deleted      bool   // by its sender or a group administrator
 	Media        string // kind of file that can be downloaded, "" if none
 	TranscriptBy string // service that turned the audio into text, "" if none
 }
 
-const messageCols = `m.chat_jid, m.msg_id, m.sender_jid, m.push_name, m.from_me, m.ts, m.text,
+const messageCols = `m.chat_jid, m.msg_id, m.sender_jid, m.push_name, m.from_me, m.ts, m.text, m.reply_to, m.reply_from, m.reply_text, m.deleted,
 	COALESCE((SELECT kind FROM media d WHERE d.chat_jid = m.chat_jid AND d.msg_id = m.msg_id), ''),
 	COALESCE((SELECT transcript_by FROM media d WHERE d.chat_jid = m.chat_jid AND d.msg_id = m.msg_id), '')`
 
 // SaveMessage stores a message, ignoring duplicates (same chat + id).
 func (db *DB) SaveMessage(m Message) error {
 	_, err := db.Exec(
-		`INSERT OR IGNORE INTO messages(chat_jid, msg_id, sender_jid, push_name, from_me, ts, text)
-		 VALUES(?,?,?,?,?,?,?)`,
-		m.ChatJID, m.MsgID, m.SenderJID, m.PushName, boolInt(m.FromMe), m.Timestamp, m.Text)
+		`INSERT OR IGNORE INTO messages(chat_jid, msg_id, sender_jid, push_name, from_me, ts, text, reply_to, reply_from, reply_text)
+		 VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		m.ChatJID, m.MsgID, m.SenderJID, m.PushName, boolInt(m.FromMe), m.Timestamp, m.Text, m.ReplyTo, m.ReplyFrom, m.ReplyText)
 	return err
 }
 
@@ -40,11 +43,26 @@ func (db *DB) EditMessage(chatJID, msgID, text string) error {
 	return err
 }
 
-// MessageAuthor returns who sent a stored message, or sql.ErrNoRows.
-func (db *DB) MessageAuthor(chatJID, msgID string) (sender string, fromMe bool, err error) {
-	err = db.QueryRow(`SELECT COALESCE(sender_jid, ''), from_me FROM messages WHERE chat_jid = ? AND msg_id = ?`,
-		chatJID, msgID).Scan(&sender, &fromMe)
-	return sender, fromMe, err
+// MarkDeleted flags a message its sender deleted. The text is kept.
+func (db *DB) MarkDeleted(chatJID, msgID string) error {
+	_, err := db.Exec(`UPDATE messages SET deleted = 1 WHERE chat_jid = ? AND msg_id = ?`, chatJID, msgID)
+	return err
+}
+
+// GetMessage returns one stored message, or sql.ErrNoRows.
+func (db *DB) GetMessage(chatJID, msgID string) (Message, error) {
+	rows, err := db.Query(`SELECT `+messageCols+` FROM messages m WHERE chat_jid = ? AND msg_id = ?`, chatJID, msgID)
+	if err != nil {
+		return Message{}, err
+	}
+	msgs, err := scanMessages(rows)
+	if err == nil && len(msgs) == 0 {
+		err = sql.ErrNoRows
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	return msgs[0], nil
 }
 
 // Filter narrows a search; zero fields do not filter.
@@ -55,13 +73,32 @@ type Filter struct {
 
 // SearchMessages runs an FTS5 query over message text, newest first. Text that
 // is not valid FTS5 syntax ("tudo bem?") is searched as plain words. Like
-// GetMessages, it may go past limit to finish the last second.
+// GetMessages, it may go past limit to finish the last second. An empty query
+// matches every message.
 func (db *DB) SearchMessages(query string, f Filter, limit int) ([]Message, error) {
+	if query == "" {
+		return db.listMessages(f, limit)
+	}
 	msgs, err := db.searchFTS(query, f, limit)
 	if err != nil {
 		return db.searchFTS(quoteFTS(query), f, limit)
 	}
 	return msgs, nil
+}
+
+// listMessages leaves status updates out unless f asks for them.
+func (db *DB) listMessages(f Filter, limit int) ([]Message, error) {
+	const where = `(?1 = '' AND chat_jid <> 'status@broadcast' OR chat_jid = ?1) AND ts >= ?2 AND ts < ?3`
+	rows, err := db.Query(
+		`SELECT `+messageCols+`
+		 FROM messages m WHERE `+where+` AND ts >= COALESCE(
+			(SELECT ts FROM messages WHERE `+where+` ORDER BY ts DESC LIMIT 1 OFFSET ?4), ts)
+		 ORDER BY ts DESC, rowid DESC`,
+		f.ChatJID, f.After, orMax(f.Before), limit-1)
+	if err != nil {
+		return nil, err
+	}
+	return scanMessages(rows)
 }
 
 func quoteFTS(q string) string {
@@ -181,13 +218,15 @@ type Chat struct {
 	LastTS   int64
 	LastText string
 	Count    int
+	Waiting  bool // the last message came from someone else
 }
 
 // ListChats lists chats with activity, most recent first.
 func (db *DB) ListChats(limit int) ([]Chat, error) {
 	rows, err := db.Query(
 		`SELECT chat_jid, MAX(ts) last_ts, COUNT(*) n,
-		        (SELECT text FROM messages m2 WHERE m2.chat_jid = m.chat_jid ORDER BY ts DESC LIMIT 1)
+		        (SELECT text FROM messages m2 WHERE m2.chat_jid = m.chat_jid ORDER BY ts DESC, rowid DESC LIMIT 1),
+		        (SELECT NOT from_me FROM messages m2 WHERE m2.chat_jid = m.chat_jid ORDER BY ts DESC, rowid DESC LIMIT 1)
 		 FROM messages m GROUP BY chat_jid ORDER BY last_ts DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -197,7 +236,7 @@ func (db *DB) ListChats(limit int) ([]Chat, error) {
 	for rows.Next() {
 		var c Chat
 		var last sql.NullString
-		if err := rows.Scan(&c.ChatJID, &c.LastTS, &c.Count, &last); err != nil {
+		if err := rows.Scan(&c.ChatJID, &c.LastTS, &c.Count, &last, &c.Waiting); err != nil {
 			return nil, err
 		}
 		c.LastText = last.String
@@ -213,7 +252,7 @@ func scanMessages(rows *sql.Rows) ([]Message, error) {
 		var m Message
 		var fromMe int
 		var sender, push, text sql.NullString
-		if err := rows.Scan(&m.ChatJID, &m.MsgID, &sender, &push, &fromMe, &m.Timestamp, &text, &m.Media, &m.TranscriptBy); err != nil {
+		if err := rows.Scan(&m.ChatJID, &m.MsgID, &sender, &push, &fromMe, &m.Timestamp, &text, &m.ReplyTo, &m.ReplyFrom, &m.ReplyText, &m.Deleted, &m.Media, &m.TranscriptBy); err != nil {
 			return nil, err
 		}
 		m.SenderJID, m.PushName, m.Text = sender.String, push.String, text.String

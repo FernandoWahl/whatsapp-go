@@ -3,6 +3,18 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.5.0 - 2026-12-29
+
+- New tool `get_profile`: photo, about, phone and business details of a person,
+  or photo, description, owner and participants of a group
+- `search_messages` lists everything since a date when there is no query, and
+  `list_chats` can show only the chats whose last message is not yours
+- Replies now keep the message they quote, and messages deleted by the sender are
+  marked instead of looking current; both show in the panel. Only messages
+  received from this version on have this
+- `send_message` can quote a message, and the new tool `react_to_message` reacts to one
+- Dark theme in the panel: it follows the system, and a button in the menu switches it
+
 ## 0.4.4 - 2026-12-29
 
 - Reading or searching page by page no longer skips messages sent in the same

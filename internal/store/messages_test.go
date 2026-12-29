@@ -151,3 +151,36 @@ func TestPagingKeepsSameSecond(t *testing.T) {
 		}
 	}
 }
+
+func TestListWhatArrived(t *testing.T) {
+	db := newDB(t)
+	for _, m := range []Message{
+		{ChatJID: "a", MsgID: "1", Timestamp: 100, Text: "x"},
+		{ChatJID: "a", MsgID: "2", Timestamp: 200, Text: "x"},
+		{ChatJID: "b", MsgID: "3", Timestamp: 200, Text: "x"},
+		{ChatJID: "status@broadcast", MsgID: "4", Timestamp: 300, Text: "x"},
+		{ChatJID: "b", MsgID: "5", Timestamp: 300, Text: "x"},
+	} {
+		if err := db.SaveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		f     Filter
+		limit int
+		want  string
+	}{
+		{Filter{After: 200}, 10, "532"}, {Filter{After: 200}, 2, "532"}, {Filter{After: 100}, 1, "5"},
+		{Filter{After: 100, Before: 300}, 10, "321"}, {Filter{After: 100, ChatJID: "a"}, 10, "21"},
+		{Filter{After: 100, ChatJID: "status@broadcast"}, 10, "4"},
+	} {
+		msgs, err := db.SearchMessages("", c.f, c.limit)
+		got := ""
+		for _, m := range msgs {
+			got += m.MsgID
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%+v limite %d: %q, esperava %q (%v)", c.f, c.limit, got, c.want, err)
+		}
+	}
+}

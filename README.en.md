@@ -69,11 +69,13 @@ After signing in, choose **com Google** under **Visão geral**. In that mode **e
 
 | Tool | What it does | Toolset |
 |---|---|---|
-| `list_chats` | Lists chats, by name or favorites | minimal |
+| `list_chats` | Lists chats, by name, favorites or waiting for a reply | minimal |
 | `get_messages` | Reads a chat | minimal |
-| `search_messages` | Searches every message | minimal |
+| `search_messages` | Searches every message, or lists the ones since a date | minimal |
 | `get_media` | Opens a photo, PDF or text file | minimal |
-| `send_message` | Sends a text message | minimal |
+| `get_profile` | Shows the photo and details of a person or group | minimal |
+| `send_message` | Sends a text message, quoting another if wanted | minimal |
+| `react_to_message` | Reacts to a message with an emoji | minimal |
 | `create_group` | Creates a group | full |
 | `update_group_participants` | Adds, removes, promotes or demotes participants | full |
 

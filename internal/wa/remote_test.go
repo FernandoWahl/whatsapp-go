@@ -38,6 +38,29 @@ type fakeWhatsApp struct {
 	groups    []*types.GroupInfo
 	fetched   []appstate.WAPatchName
 	sent      []string
+	last      *waE2E.Message
+	users     map[types.JID]types.UserInfo
+	photo     string // address of every profile picture
+	photoErr  error
+}
+
+func (f *fakeWhatsApp) GetGroupInfo(context.Context, types.JID) (*types.GroupInfo, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.groups[0], nil
+}
+
+func (f *fakeWhatsApp) GetUserInfo(context.Context, []types.JID) (map[types.JID]types.UserInfo, error) {
+	return f.users, f.err
+}
+
+func (f *fakeWhatsApp) GetBusinessProfile(context.Context, types.JID) (*types.BusinessProfile, error) {
+	return &types.BusinessProfile{Email: "loja@exemplo.com"}, f.err
+}
+
+func (f *fakeWhatsApp) GetProfilePictureInfo(context.Context, types.JID, *whatsmeow.GetProfilePictureParams) (*types.ProfilePictureInfo, error) {
+	return &types.ProfilePictureInfo{URL: f.photo}, f.photoErr
 }
 
 func (f *fakeWhatsApp) Download(_ context.Context, m whatsmeow.DownloadableMessage) ([]byte, error) {
@@ -55,7 +78,7 @@ func (f *fakeWhatsApp) SendMediaRetryReceipt(_ context.Context, m *types.Message
 }
 
 func (f *fakeWhatsApp) SendMessage(_ context.Context, to types.JID, m *waE2E.Message, _ ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
-	f.sent = append(f.sent, to.String()+" "+m.GetConversation())
+	f.sent, f.last = append(f.sent, to.String()+" "+m.GetConversation()), m
 	return whatsmeow.SendResponse{ID: "S1", Timestamp: time.Unix(100, 0)}, f.err
 }
 
@@ -316,7 +339,7 @@ func TestArchivePending(t *testing.T) {
 func TestSendAndGroups(t *testing.T) {
 	w, f := newFake(t)
 	ctx := context.Background()
-	if id, err := w.SendText(ctx, "+5511988887777", "oi"); err != nil || id != "S1" || f.sent[0] != person+" oi" {
+	if id, err := w.SendText(ctx, "+5511988887777", "oi", ""); err != nil || id != "S1" || f.sent[0] != person+" oi" {
 		t.Fatalf("%q %v %v", id, err, f.sent)
 	}
 	if msgs, err := w.db.GetMessages(person, 0, 5); err != nil || len(msgs) != 1 || !msgs[0].FromMe {
@@ -332,7 +355,7 @@ func TestSendAndGroups(t *testing.T) {
 
 	calls := len(f.sent)
 	for name, run := range map[string]func() error{
-		"destinatário vazio":  func() error { _, err := w.SendText(ctx, " ", "oi"); return err },
+		"destinatário vazio":  func() error { _, err := w.SendText(ctx, " ", "oi", ""); return err },
 		"participante vazio":  func() error { _, err := w.CreateGroup(ctx, "x", []string{""}); return err },
 		"não é grupo":         func() error { _, err := w.UpdateGroup(ctx, person, "add", []string{"1"}); return err },
 		"grupo ilegível":      func() error { _, err := w.UpdateGroup(ctx, "a.b.c@g.us", "add", nil); return err },
@@ -347,7 +370,7 @@ func TestSendAndGroups(t *testing.T) {
 		t.Error("pedido inválido chegou ao WhatsApp")
 	}
 	f.err = errors.New("offline")
-	if _, err := w.SendText(ctx, "2", "oi"); err == nil {
+	if _, err := w.SendText(ctx, "2", "oi", ""); err == nil {
 		t.Error("falha de envio escondida")
 	}
 	if msgs, _ := w.db.GetMessages("2@s.whatsapp.net", 0, 5); len(msgs) != 0 {

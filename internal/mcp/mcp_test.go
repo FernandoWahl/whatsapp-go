@@ -72,7 +72,7 @@ func TestMCP(t *testing.T) {
 	if len(list.Result.Tools) != ToolCount {
 		t.Errorf("%d ferramentas, ToolCount = %d", len(list.Result.Tools), ToolCount)
 	}
-	readOnly := map[string]bool{"search_messages": true, "list_chats": true, "get_messages": true, "get_media": true}
+	readOnly := map[string]bool{"search_messages": true, "list_chats": true, "get_messages": true, "get_media": true, "get_profile": true}
 	for _, x := range list.Result.Tools {
 		if a := x.Annotations; a.Title == "" || a.ReadOnlyHint != readOnly[x.Name] || a.DestructiveHint != (x.Name == "update_group_participants") {
 			t.Errorf("%s: anotações %+v", x.Name, a)
@@ -100,6 +100,12 @@ func TestMCP(t *testing.T) {
 	if out := tool(scopeRead, "get_messages", `{"chat_jid":"1@g.us","before":"`+tsStr(1798500000)+`"}`); strings.Contains(out, "texto-b") || !strings.Contains(out, "texto-a") {
 		t.Errorf("before: %s", out)
 	}
+	if out := tool(scopeRead, "search_messages", `{"after":"`+tsStr(1798500000)+`"}`); !strings.Contains(out, "texto-b") || strings.Contains(out, "texto-a") {
+		t.Errorf("o que chegou: %s", out)
+	}
+	if out := tool(scopeRead, "react_to_message", `{"chat_jid":"1@g.us","message_id":"b","emoji":"👍"}`); !strings.Contains(out, "não concedido") {
+		t.Errorf("reação sem escopo: %s", out)
+	}
 	if out := tool(scopeRead, "search_messages", `{"query":"texto","after":"ontem"}`); !strings.Contains(out, "after inválido") {
 		t.Errorf("data inválida aceita: %s", out)
 	}
@@ -119,6 +125,14 @@ func TestMCP(t *testing.T) {
 		{"get_media", `{"chat_jid":"1@g.us"}`, "são obrigatórios"},
 		{"get_media", `{"chat_jid":"1@g.us","message_id":"b"}`, "não há arquivo"},
 		{"get_media", `{"chat_jid":"1@g.us","message_id":"a"}`, "tipo de mídia desconhecido"},
+		{"get_profile", `{}`, "chat_jid é obrigatório"},
+		{"get_profile", `{"chat_jid":"status@broadcast"}`, "só pessoas e grupos"},
+		{"get_profile", `{"chat_jid":"1@g.us"}`, "consultar o grupo"}, // offline
+		{"search_messages", `{}`, "query é obrigatório"},
+		{"send_message", `{"to":"1@g.us","text":"oi","reply_to":"nada"}`, "mensagem não encontrada"},
+		{"react_to_message", `{"chat_jid":"1@g.us","message_id":"b"}`, "são obrigatórios"},
+		{"react_to_message", `{"chat_jid":"1@g.us","message_id":"b","emoji":"ok"}`, "emoji inválido"},
+		{"react_to_message", `{"chat_jid":"1@g.us","message_id":"nada","emoji":"👍"}`, "mensagem não encontrada"},
 		{"send_message", `{"to":"5511999999999"}`, "são obrigatórios"},
 		{"send_message", `{"to":"5511999999999","text":"oi"}`, `"isError":true`}, // offline
 		{"create_group", `{"name":"x","participants":" , "}`, "são obrigatórios"},
@@ -135,6 +149,14 @@ func TestMCP(t *testing.T) {
 	}
 	if out := tool(scopeAdmin, "create_group", `{"name":"x","participants":"1"}`); !strings.Contains(out, "not found") {
 		t.Errorf("minimal deixou criar grupo: %s", out)
+	}
+}
+
+func TestIsEmoji(t *testing.T) {
+	for s, want := range map[string]bool{"👍": true, "❤️": true, "👍🏽": true, "👨‍👩‍👧": true, "🇧🇷": true, "1️⃣": true, "ok": false, "👍 ok": false, "!": false, "12": false} {
+		if isEmoji(s) != want {
+			t.Errorf("isEmoji(%q) = %v", s, !want)
+		}
 	}
 }
 

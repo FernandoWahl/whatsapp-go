@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS messages (
   UNIQUE(chat_jid, msg_id)
 );
 CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_jid, ts);
+CREATE INDEX IF NOT EXISTS idx_messages_ts ON messages(ts);
 
 -- What is needed to download the file of a media message.
 CREATE TABLE IF NOT EXISTS media (
@@ -120,6 +121,10 @@ END;
 		{"media", "state", `ALTER TABLE media ADD COLUMN state TEXT NOT NULL DEFAULT ''`},                 // see SetMediaState
 		{"media", "transcript_by", `ALTER TABLE media ADD COLUMN transcript_by TEXT NOT NULL DEFAULT ''`}, // see SetTranscript
 		{"media", "attempts", `ALTER TABLE media ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`},         // failed transcriptions
+		{"messages", "reply_to", `ALTER TABLE messages ADD COLUMN reply_to TEXT NOT NULL DEFAULT ''`},     // id of the quoted message
+		{"messages", "reply_from", `ALTER TABLE messages ADD COLUMN reply_from TEXT NOT NULL DEFAULT ''`}, // who wrote it
+		{"messages", "reply_text", `ALTER TABLE messages ADD COLUMN reply_text TEXT NOT NULL DEFAULT ''`},
+		{"messages", "deleted", `ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0`}, // see MarkDeleted
 		{"oauth_tokens", "family", `ALTER TABLE oauth_tokens ADD COLUMN family TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int

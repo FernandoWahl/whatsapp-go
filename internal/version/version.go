@@ -4,4 +4,4 @@ package version
 
 // Version follows semver.org. To release: change it, describe the release at
 // the top of CHANGELOG.md, commit and tag the commit as "v" + Version.
-const Version = "0.4.4"
+const Version = "0.5.0"

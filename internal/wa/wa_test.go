@@ -89,7 +89,7 @@ func TestFindChats(t *testing.T) {
 	w.saveName("2@g.us", "Futebol") // no messages
 	w.save(store.Message{ChatJID: "5511988887777@s.whatsapp.net", MsgID: "b", Timestamp: 1, Text: "oi"})
 	for q, want := range map[string]int{"": 3, "futeb": 1, "sao joao": 1, "JOÃO família": 1, "joao maria": 0, "98888-7777": 1, "?": 0, "oi": 0} {
-		if got, err := w.FindChats(context.Background(), q, false, 10); err != nil || len(got) != want {
+		if got, err := w.FindChats(context.Background(), q, false, false, 10); err != nil || len(got) != want {
 			t.Errorf("%q: %d conversas, esperava %d (err=%v)", q, len(got), want, err)
 		}
 	}
@@ -113,17 +113,17 @@ func TestFavorites(t *testing.T) {
 		}},
 	}})
 	ctx := context.Background()
-	favs, err := w.FindChats(ctx, "", true, 10)
+	favs, err := w.FindChats(ctx, "", true, false, 10)
 	if err != nil || len(favs) != 2 || favs[0].ChatJID != "2@g.us" || favs[1].Count != 0 {
 		t.Fatalf("favoritos: %+v %v", favs, err)
 	}
-	if all, err := w.FindChats(ctx, "", false, 10); err != nil || len(all) != 3 || all[0].Favorite {
+	if all, err := w.FindChats(ctx, "", false, false, 10); err != nil || len(all) != 3 || all[0].Favorite {
 		t.Fatalf("todas: %+v %v", all, err)
 	}
 	if err := w.Unpair(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if favs, _ := w.FindChats(ctx, "", true, 10); len(favs) != 0 {
+	if favs, _ := w.FindChats(ctx, "", true, false, 10); len(favs) != 0 {
 		t.Fatal("favoritos da conta anterior continuaram")
 	}
 }
@@ -183,7 +183,7 @@ func TestSentMessageIsStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.saveSent(types.NewJID("1", types.GroupServer), whatsmeow.SendResponse{ID: "X", Timestamp: time.Unix(100, 0)}, "oi")
+	w.saveSent(types.NewJID("1", types.GroupServer), whatsmeow.SendResponse{ID: "X", Timestamp: time.Unix(100, 0)}, &waE2E.Message{Conversation: proto.String("oi")})
 	got, err := db.GetMessages("1@g.us", 0, 1)
 	if err != nil || len(got) != 1 || !got[0].FromMe || got[0].Text != "oi" || got[0].Timestamp != 100 {
 		t.Fatalf("%+v %v", got, err)

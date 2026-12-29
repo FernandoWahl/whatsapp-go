@@ -20,6 +20,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	waStore "go.mau.fi/whatsmeow/store"
@@ -64,6 +65,10 @@ type whatsApp interface {
 	CreateGroup(ctx context.Context, req whatsmeow.ReqCreateGroup) (*types.GroupInfo, error)
 	UpdateGroupParticipants(ctx context.Context, group types.JID, participants []types.JID, change whatsmeow.ParticipantChange) ([]types.GroupParticipant, error)
 	GetJoinedGroups(ctx context.Context) ([]*types.GroupInfo, error)
+	GetGroupInfo(ctx context.Context, group types.JID) (*types.GroupInfo, error)
+	GetUserInfo(ctx context.Context, people []types.JID) (map[types.JID]types.UserInfo, error)
+	GetBusinessProfile(ctx context.Context, person types.JID) (*types.BusinessProfile, error)
+	GetProfilePictureInfo(ctx context.Context, jid types.JID, params *whatsmeow.GetProfilePictureParams) (*types.ProfilePictureInfo, error)
 	FetchAppState(ctx context.Context, name appstate.WAPatchName, fullSync, onlyIfNotSynced bool) error
 }
 
@@ -249,6 +254,11 @@ func (w *WA) handleEvent(evt any) {
 			w.applyEdit(v.Info, id, content)
 			return
 		}
+		// The type is checked for presence because deletion is its zero value.
+		if p := v.Message.GetProtocolMessage(); p != nil && p.Type != nil && p.GetType() == waE2E.ProtocolMessage_REVOKE {
+			w.applyDelete(v.Info, p.GetKey().GetID())
+			return
+		}
 		w.storeMessage(v)
 	case *events.MediaRetry:
 		w.handleReupload(v)
@@ -289,7 +299,9 @@ func (w *WA) storeMessage(v *events.Message) {
 	if text == "" {
 		return
 	}
+	replyTo, replyFrom, replyText := replyOf(v.Message)
 	w.save(store.Message{
+		ReplyTo: replyTo, ReplyFrom: replyFrom, ReplyText: replyText,
 		ChatJID:   v.Info.Chat.String(),
 		MsgID:     v.Info.ID,
 		SenderJID: v.Info.Sender.String(),
@@ -328,21 +340,44 @@ func (w *WA) applyEdit(info types.MessageInfo, id string, content *waE2E.Message
 		return
 	}
 	chat := info.Chat.String()
-	author, mine, err := w.db.MessageAuthor(chat, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return
-	}
-	ctx := context.Background()
-	if err == nil && (mine != info.IsFromMe || !mine && w.sameChat(ctx, author) != w.sameChat(ctx, info.Sender.String())) {
+	ok, err := w.wrote(info, id)
+	if err == nil && !ok {
 		log.Print("edição ignorada: não veio do autor da mensagem")
 		return
 	}
 	if err == nil {
 		err = w.db.EditMessage(chat, id, text)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		log.Printf("gravar edição: %v", err)
 	}
+}
+
+// applyDelete marks a message as deleted, when asked by its author or by a
+// group administrator, which WhatsApp's servers check.
+func (w *WA) applyDelete(info types.MessageInfo, id string) {
+	ok, err := w.wrote(info, id)
+	if err == nil && !ok && (!info.IsGroup || info.Edit != types.EditAttributeAdminRevoke) {
+		log.Print("exclusão ignorada: não veio do autor nem de um administrador")
+		return
+	}
+	if err == nil {
+		err = w.db.MarkDeleted(info.Chat.String(), id)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Printf("marcar mensagem apagada: %v", err)
+	}
+}
+
+// wrote reports whether the sender in info is the author of a stored message.
+func (w *WA) wrote(info types.MessageInfo, id string) (bool, error) {
+	m, err := w.db.GetMessage(info.Chat.String(), id)
+	if err != nil {
+		return false, err
+	}
+	ctx := context.Background()
+	return m.FromMe == info.IsFromMe &&
+		(m.FromMe || w.sameChat(ctx, m.SenderJID) == w.sameChat(ctx, info.Sender.String())), nil
 }
 
 // storeHistory mirrors the backlog WhatsApp delivers on pairing (and on some
@@ -536,8 +571,9 @@ type Chat struct {
 // FindChats lists up to limit conversations, most recent first, whose name has
 // every word of q or whose number contains it. An empty q matches all. Named chats
 // and favorites are included even without stored messages, after the others;
-// onlyFavorites leaves out everything else.
-func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites bool, limit int) ([]Chat, error) {
+// onlyFavorites leaves out everything else, and waiting all but the people and
+// groups whose last message is not the owner's.
+func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting bool, limit int) ([]Chat, error) {
 	chats, err := w.db.ListChats(10000)
 	if err != nil {
 		return nil, err
@@ -580,7 +616,7 @@ func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites bool, limit 
 			break
 		}
 		fav := favorite[w.sameChat(ctx, c.ChatJID)]
-		if onlyFavorites && !fav {
+		if onlyFavorites && !fav || waiting && !(c.Waiting && canReply(c.ChatJID)) {
 			continue
 		}
 		name := w.ChatName(ctx, c.ChatJID)
@@ -592,6 +628,12 @@ func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites bool, limit 
 		out = append(out, Chat{c, name, fav})
 	}
 	return out, nil
+}
+
+// canReply is false for status updates and channels.
+func canReply(jid string) bool {
+	id, err := types.ParseJID(jid)
+	return err == nil && (id.Server == types.DefaultUserServer || id.Server == types.HiddenUserServer || id.Server == types.GroupServer)
 }
 
 var accents = strings.NewReplacer("á", "a", "à", "a", "â", "a", "ã", "a", "é", "e", "ê", "e",
@@ -638,19 +680,104 @@ func textOf(m *waE2E.Message) string {
 	return ""
 }
 
-// SendText sends a text message to a JID or bare phone number. Returns the
-// message ID.
-func (w *WA) SendText(ctx context.Context, to, text string) (string, error) {
+const maxQuoteRunes = 300
+
+// replyOf returns the id, author and text of the message that m quotes.
+func replyOf(m *waE2E.Message) (id, from, text string) {
+	for _, part := range []interface{ GetContextInfo() *waE2E.ContextInfo }{
+		m.GetExtendedTextMessage(), m.GetImageMessage(), m.GetVideoMessage(), m.GetPtvMessage(), m.GetAudioMessage(),
+		m.GetDocumentMessage(), m.GetStickerMessage(), m.GetLocationMessage(), m.GetContactMessage(),
+	} {
+		if c := part.GetContextInfo(); c.GetStanzaID() != "" {
+			quoted := (&events.Message{RawMessage: c.GetQuotedMessage()}).UnwrapRaw().Message
+			r := []rune(textOf(quoted))
+			return c.GetStanzaID(), c.GetParticipant(), string(r[:min(len(r), maxQuoteRunes)])
+		}
+	}
+	return "", "", ""
+}
+
+// SendText sends a text message to a JID or bare phone number, quoting the
+// stored message replyTo unless it is empty. Returns the message ID.
+func (w *WA) SendText(ctx context.Context, to, text, replyTo string) (string, error) {
 	jid, err := parseJID(to)
 	if err != nil {
 		return "", err
 	}
-	resp, err := w.remote().SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	msg := &waE2E.Message{Conversation: proto.String(text)}
+	if replyTo != "" {
+		quote, err := w.quote(jid, replyTo)
+		if err != nil {
+			return "", err
+		}
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: quote}}
+	}
+	resp, err := w.remote().SendMessage(ctx, jid, msg)
 	if err != nil {
 		return "", err
 	}
-	w.saveSent(jid, resp, text)
+	w.saveSent(jid, resp, msg)
 	return resp.ID, nil
+}
+
+// answerable returns a stored message that can be quoted or reacted to.
+func (w *WA) answerable(chat types.JID, id string) (store.Message, error) {
+	m, err := w.db.GetMessage(w.storedChat(chat).String(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, errors.New("mensagem não encontrada nesta conversa")
+	}
+	if err == nil && m.Deleted {
+		return m, errors.New("a mensagem foi apagada")
+	}
+	return m, err
+}
+
+func (w *WA) quote(chat types.JID, id string) (*waE2E.ContextInfo, error) {
+	m, err := w.answerable(chat, id)
+	if err != nil {
+		return nil, err
+	}
+	quoted := &waE2E.Message{Conversation: proto.String(m.Text)}
+	if m.Media != "" { // the text has our own label and transcript, not to be sent
+		ref, err := w.db.GetMedia(m.ChatJID, id)
+		if err != nil {
+			return nil, err
+		}
+		quoted = &waE2E.Message{}
+		if err := proto.Unmarshal(ref.Proto, quoted); err != nil {
+			return nil, err
+		}
+	}
+	author, err := types.ParseJID(m.SenderJID)
+	if err != nil {
+		return nil, err
+	}
+	return &waE2E.ContextInfo{StanzaID: proto.String(id), Participant: proto.String(author.ToNonAD().String()), QuotedMessage: quoted}, nil
+}
+
+// React puts an emoji on a stored message, replacing the owner's previous one.
+// An empty emoji removes it.
+func (w *WA) React(ctx context.Context, chat, id, emoji string) error {
+	jid, err := parseJID(chat)
+	if err != nil {
+		return err
+	}
+	m, err := w.answerable(jid, id)
+	if err != nil {
+		return err
+	}
+	key := &waCommon.MessageKey{RemoteJID: proto.String(jid.String()), FromMe: proto.Bool(m.FromMe), ID: proto.String(id)}
+	if jid.Server == types.GroupServer && !m.FromMe {
+		author, err := types.ParseJID(m.SenderJID)
+		if err != nil {
+			return err
+		}
+		key.Participant = proto.String(author.ToNonAD().String())
+	}
+	_, err = w.remote().SendMessage(ctx, jid, &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{
+		Key: key, Text: proto.String(emoji), SenderTimestampMS: proto.Int64(time.Now().UnixMilli()),
+	}})
+	return err
 }
 
 // storedChat returns the address a person's conversation is already stored
@@ -686,10 +813,12 @@ func (w *WA) storedChat(jid types.JID) types.JID {
 
 // saveSent stores a message sent from here: WhatsApp echoes messages only to
 // the account's other devices.
-func (w *WA) saveSent(chat types.JID, resp whatsmeow.SendResponse, text string) {
+func (w *WA) saveSent(chat types.JID, resp whatsmeow.SendResponse, m *waE2E.Message) {
+	replyTo, replyFrom, replyText := replyOf(m)
 	w.save(store.Message{
+		ReplyTo: replyTo, ReplyFrom: replyFrom, ReplyText: replyText,
 		ChatJID: w.storedChat(chat).String(), MsgID: resp.ID, SenderJID: resp.Sender.ToNonAD().String(),
-		FromMe: true, Timestamp: resp.Timestamp.Unix(), Text: text,
+		FromMe: true, Timestamp: resp.Timestamp.Unix(), Text: textOf(m),
 	})
 }
 
