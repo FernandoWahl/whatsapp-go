@@ -1,0 +1,60 @@
+# Publishes the Docker image when a version tag is pushed: always to ghcr.io, and to
+# Docker Hub once the DOCKERHUB_USERNAME variable and DOCKERHUB_TOKEN secret exist.
+# The transcriber image is not published: it carries Google's Antigravity CLI.
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+jobs:
+  test:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml # no secrets, so Sonar does not run on tags
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: tags
+        env:
+          HUB: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          grep -qF "const Version = \"$version\"" internal/version/version.go || { echo "::error::tag $GITHUB_REF_NAME does not match version.go"; exit 1; }
+          {
+            echo "list<<END"
+            for image in "ghcr.io/${GITHUB_REPOSITORY,,}" ${HUB:+"docker.io/${HUB,,}/whatsapp-go"}; do
+              echo "$image:$version"
+              echo "$image:latest"
+            done
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: vars.DOCKERHUB_USERNAME != ''
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}

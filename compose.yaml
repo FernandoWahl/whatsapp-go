@@ -1,6 +1,6 @@
 services:
   whatsapp-go:
-    build: .
+    image: ghcr.io/fernandowahl/whatsapp-go # to run your own changes: docker build -t ghcr.io/fernandowahl/whatsapp-go .
     restart: unless-stopped
     ports: ["127.0.0.1:9200:9200"]
     environment:

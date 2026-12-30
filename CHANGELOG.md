@@ -3,6 +3,11 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.5.2 - 2026-12-29
+
+- Ready-made Docker images for Intel/AMD and ARM; `compose.yaml` now downloads the
+  image instead of building it
+
 ## 0.5.1 - 2026-12-29
 
 - Status updates, channels, communities and their announcement groups no longer

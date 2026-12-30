@@ -12,4 +12,4 @@ Pull requests são bem-vindos, em português ou inglês. Para mudanças grandes,
 
 1. Mude o número em `internal/version/version.go` ([semver](https://semver.org/lang/pt-BR/)).
 2. Descreva a versão no topo do `CHANGELOG.md`; um teste confere se os números batem.
-3. Faça o commit e crie a tag `v` + número.
+3. Faça o commit, crie a tag `v` + número e envie os dois. O GitHub testa e publica a imagem no `ghcr.io` e no Docker Hub.

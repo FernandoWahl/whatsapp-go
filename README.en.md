@@ -41,6 +41,14 @@ docker compose up -d
 2. Under **Pareamento**, scan the QR code with your phone, in *Linked devices*.
 3. Wait for the history to download. **Visão geral** shows the progress.
 
+The image is downloaded ready to run, for Intel/AMD and ARM. To update:
+
+```sh
+git pull
+docker compose pull whatsapp-go
+docker compose up -d
+```
+
 ## Connect to claude.ai
 
 claude.ai must reach the server over the internet, with HTTPS. Put it behind a proxy or tunnel (Caddy, nginx, Cloudflare Tunnel) and set the public address:
@@ -122,3 +130,5 @@ whatsapp-go is free and made in my spare time. If it is useful to you, consider 
 [MIT-0](LICENSE): copy, modify, redistribute and sell it, without asking or giving credit.
 
 That covers the code in this repository. The libraries have their own licenses, and one of them, [libsignal](https://github.com/tulir/libsignal-protocol-go), is GPL 3. Whoever **distributes the compiled program** or the Docker image must comply with the GPL, which includes offering the complete source code. Running it on your own server requires nothing.
+
+The published image carries the licenses in `/usr/share/licenses/whatsapp-go`. The source of each version is at the tag with the same number in this repository, and `go mod vendor` downloads the libraries' source, at the exact versions in `go.sum`.
