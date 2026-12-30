@@ -134,3 +134,21 @@ func TestWaitingChats(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestListHidesWhatIsNotAChat(t *testing.T) {
+	w, f := newFake(t)
+	jid := func(s string) types.JID { j, _ := types.ParseJID(s); return j }
+	f.groups = []*types.GroupInfo{
+		{JID: jid(group), GroupLinkedParent: types.GroupLinkedParent{LinkedParentJID: jid("2@g.us")}},
+		{JID: jid("2@g.us"), GroupName: types.GroupName{Name: "Condomínio"}, GroupParent: types.GroupParent{IsParent: true}},
+		{JID: jid("3@g.us"), GroupName: types.GroupName{Name: "Avisos"}, GroupIsDefaultSub: types.GroupIsDefaultSub{IsDefaultSubGroup: true}},
+	}
+	for i, chat := range []string{person, group, "3@g.us", "9@newsletter", "status@broadcast"} {
+		receive(w, chat, string(rune('a'+i)), text("oi"))
+	}
+	w.loadGroupNames()
+	got, err := w.FindChats(context.Background(), "", false, false, 10)
+	if err != nil || len(got) != 2 || got[0].ChatJID+got[1].ChatJID != person+group && got[0].ChatJID+got[1].ChatJID != group+person {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

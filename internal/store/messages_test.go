@@ -174,6 +174,11 @@ func TestListWhatArrived(t *testing.T) {
 		{Filter{After: 100, Before: 300}, 10, "321"}, {Filter{After: 100, ChatJID: "a"}, 10, "21"},
 		{Filter{After: 100, ChatJID: "status@broadcast"}, 10, "4"},
 	} {
+		if c.limit == 10 { // the same filter holds for a search by words
+			if hits, err := db.SearchMessages("x", c.f, 10); err != nil || len(hits) != len(c.want) {
+				t.Errorf("busca %+v: %d, esperava %d (%v)", c.f, len(hits), len(c.want), err)
+			}
+		}
 		msgs, err := db.SearchMessages("", c.f, c.limit)
 		got := ""
 		for _, m := range msgs {

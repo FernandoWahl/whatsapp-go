@@ -3,6 +3,12 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.5.1 - 2026-12-29
+
+- Status updates, channels, communities and their announcement groups no longer
+  show in the chat list. Status updates and channels also stay out of the search.
+  Nothing is deleted
+
 ## 0.5.0 - 2026-12-29
 
 - New tool `get_profile`: photo, about, phone and business details of a person,

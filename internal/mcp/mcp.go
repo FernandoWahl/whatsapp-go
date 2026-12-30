@@ -85,7 +85,7 @@ func NewHandler(db *store.DB, w *wa.WA, issuer string) http.Handler {
 	s.AddTool(
 		mcp.NewTool("search_messages",
 			reads("Buscar mensagens"),
-			mcp.WithDescription("Busca por palavras em todo o histórico de texto do WhatsApp, da mais recente para a mais antiga. Ignora acentos e maiúsculas. Também devolve em chats as conversas cujo nome combina com a busca. Sem query e com after, traz tudo o que chegou e foi enviado desde então em todas as conversas, menos status; se vier cheio até o limit, continue com before igual ao at da última. Use para achar um assunto; para ler uma conversa inteira, use get_messages."),
+			mcp.WithDescription("Busca por palavras em todo o histórico de texto do WhatsApp, da mais recente para a mais antiga. Ignora acentos e maiúsculas. Também devolve em chats as conversas cujo nome combina com a busca. Sem query e com after, traz tudo o que chegou e foi enviado desde então em todas as conversas, menos status e canais; se vier cheio até o limit, continue com before igual ao at da última. Use para achar um assunto; para ler uma conversa inteira, use get_messages."),
 			mcp.WithString("query", mcp.Description(`Obrigatório, a menos que haja after. Palavras a buscar; todas precisam aparecer na mensagem. Aceita "frase exata", termo OR outro e prefixo*`)),
 			mcp.WithString("chat_jid", mcp.Description("Busca só nesta conversa (chat_jid de list_chats)")),
 			mcp.WithString("after", mcp.Description("Só mensagens a partir desta data: 2026-12-28 ou 2026-12-28T15:04:05-03:00")),
@@ -124,7 +124,7 @@ func NewHandler(db *store.DB, w *wa.WA, issuer string) http.Handler {
 	s.AddTool(
 		mcp.NewTool("list_chats",
 			reads("Listar conversas"),
-			mcp.WithDescription("Lista conversas e grupos, dos mais recentes para os mais antigos, com nome, chat_jid, data e texto da última mensagem. Com name, acha a conversa de uma pessoa ou grupo: é o primeiro passo para ler ou responder alguém pelo nome."),
+			mcp.WithDescription("Lista conversas e grupos (sem canais, comunidades nem status), dos mais recentes para os mais antigos, com nome, chat_jid, data e texto da última mensagem. Com name, acha a conversa de uma pessoa ou grupo: é o primeiro passo para ler ou responder alguém pelo nome."),
 			mcp.WithString("name", mcp.Description("Parte do nome da pessoa ou grupo, ou do número; ignora acentos e maiúsculas")),
 			mcp.WithBoolean("favorites", mcp.Description("true para só as conversas favoritas no WhatsApp, inclusive as que ainda não têm mensagem aqui")),
 			mcp.WithBoolean("waiting", mcp.Description("true para só as pessoas e grupos em que a última mensagem não é do dono. Nem toda espera resposta: em grupos ou depois de um \"obrigado\", leia a conversa antes de concluir")),

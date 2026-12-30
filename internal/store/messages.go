@@ -74,7 +74,8 @@ type Filter struct {
 // SearchMessages runs an FTS5 query over message text, newest first. Text that
 // is not valid FTS5 syntax ("tudo bem?") is searched as plain words. Like
 // GetMessages, it may go past limit to finish the last second. An empty query
-// matches every message.
+// matches every message. Without a chat in f, status updates and channels are
+// left out.
 func (db *DB) SearchMessages(query string, f Filter, limit int) ([]Message, error) {
 	if query == "" {
 		return db.listMessages(f, limit)
@@ -86,9 +87,12 @@ func (db *DB) SearchMessages(query string, f Filter, limit int) ([]Message, erro
 	return msgs, nil
 }
 
-// listMessages leaves status updates out unless f asks for them.
+// notUpdates leaves out status updates and channels, which are not chats.
+const notUpdates = `chat_jid <> 'status@broadcast' AND chat_jid NOT LIKE '%@newsletter'`
+
+// listMessages lists every message, or the ones of the chat in f.
 func (db *DB) listMessages(f Filter, limit int) ([]Message, error) {
-	const where = `(?1 = '' AND chat_jid <> 'status@broadcast' OR chat_jid = ?1) AND ts >= ?2 AND ts < ?3`
+	const where = `(?1 = '' AND ` + notUpdates + ` OR chat_jid = ?1) AND ts >= ?2 AND ts < ?3`
 	rows, err := db.Query(
 		`SELECT `+messageCols+`
 		 FROM messages m WHERE `+where+` AND ts >= COALESCE(
@@ -114,7 +118,7 @@ func (db *DB) searchFTS(query string, f Filter, limit int) ([]Message, error) {
 		`SELECT `+messageCols+`
 		 FROM (SELECT m.rowid AS id, RANK() OVER (ORDER BY m.ts DESC) AS pos
 		       FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
-		       WHERE messages_fts MATCH ? AND (? = '' OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?) h
+		       WHERE messages_fts MATCH ? AND (? = '' AND `+notUpdates+` OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?) h
 		 JOIN messages m ON m.rowid = h.id
 		 WHERE h.pos <= ? ORDER BY m.ts DESC, m.rowid DESC`,
 		query, f.ChatJID, f.ChatJID, f.After, orMax(f.Before), limit)

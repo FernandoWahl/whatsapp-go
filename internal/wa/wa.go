@@ -435,9 +435,33 @@ func (w *WA) loadGroupNames() {
 		log.Printf("listar grupos: %v", err)
 		return
 	}
+	communities := []string{}
 	for _, g := range groups {
 		w.saveName(g.JID.String(), g.GroupName.Name)
+		if g.IsParent || g.IsDefaultSubGroup {
+			communities = append(communities, g.JID.String())
+		}
 	}
+	b, err := json.Marshal(communities)
+	if err == nil {
+		err = w.db.SetConfig(communitiesConfig, string(b))
+	}
+	if err != nil {
+		log.Printf("gravar comunidades: %v", err)
+	}
+}
+
+// communitiesConfig is the config key holding, as a JSON list of JIDs, the
+// communities and their announcement groups. The other groups of a community
+// are ordinary ones.
+const communitiesConfig = "communities"
+
+func (w *WA) communities() (jids []string, err error) {
+	v, _, err := w.db.GetConfig(communitiesConfig)
+	if err != nil || v == "" {
+		return nil, err
+	}
+	return jids, json.Unmarshal([]byte(v), &jids)
 }
 
 // favoritesConfig is the config key holding the favorite chats as a JSON list
@@ -572,13 +596,18 @@ type Chat struct {
 // every word of q or whose number contains it. An empty q matches all. Named chats
 // and favorites are included even without stored messages, after the others;
 // onlyFavorites leaves out everything else, and waiting all but the people and
-// groups whose last message is not the owner's.
+// groups whose last message is not the owner's. Status updates, channels and communities
+// are never listed.
 func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting bool, limit int) ([]Chat, error) {
 	chats, err := w.db.ListChats(10000)
 	if err != nil {
 		return nil, err
 	}
 	favs, err := w.favorites()
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := w.communities()
 	if err != nil {
 		return nil, err
 	}
@@ -616,7 +645,7 @@ func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting boo
 			break
 		}
 		fav := favorite[w.sameChat(ctx, c.ChatJID)]
-		if onlyFavorites && !fav || waiting && !(c.Waiting && canReply(c.ChatJID)) {
+		if onlyFavorites && !fav || waiting && !c.Waiting || !isChat(c.ChatJID) || slices.Contains(hidden, c.ChatJID) {
 			continue
 		}
 		name := w.ChatName(ctx, c.ChatJID)
@@ -630,8 +659,8 @@ func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting boo
 	return out, nil
 }
 
-// canReply is false for status updates and channels.
-func canReply(jid string) bool {
+// isChat is false for status updates and channels.
+func isChat(jid string) bool {
 	id, err := types.ParseJID(jid)
 	return err == nil && (id.Server == types.DefaultUserServer || id.Server == types.HiddenUserServer || id.Server == types.GroupServer)
 }
