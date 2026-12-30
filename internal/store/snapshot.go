@@ -16,7 +16,13 @@ var (
 
 // Tables a snapshot carries. The WhatsApp session, the owner's password and the
 // accesses given to applications are left out, so a leaked copy opens no door.
-var snapshotTables = []string{"messages", "media", "chat_names", "blocked_chats", "whatsmeow_lid_map"}
+var snapshotTables = []struct{ name, copy string }{
+	{"messages", `CREATE TABLE messages AS SELECT * FROM live.messages`},
+	{"media", `CREATE TABLE media AS SELECT * FROM live.media`},
+	{"chat_names", `CREATE TABLE chat_names AS SELECT * FROM live.chat_names`},
+	{"blocked_chats", `CREATE TABLE blocked_chats AS SELECT * FROM live.blocked_chats`},
+	{"whatsmeow_lid_map", `CREATE TABLE whatsmeow_lid_map AS SELECT * FROM live.whatsmeow_lid_map`},
+}
 
 // Snapshot writes a copy of the messages to a new file at path. account is the
 // number they belong to, "" when unknown. It reads over a connection of its
@@ -44,14 +50,14 @@ func (db *DB) Snapshot(ctx context.Context, path, account string) error {
 		return err
 	}
 	for _, t := range snapshotTables {
-		cols, err := columns(ctx, tx, "live", t)
+		cols, err := columns(ctx, tx, "live", t.name)
 		if err != nil {
 			return err
 		}
 		if len(cols) == 0 {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE `+t+` AS SELECT * FROM live.`+t); err != nil {
+		if _, err := tx.ExecContext(ctx, t.copy); err != nil {
 			return err
 		}
 	}
@@ -106,7 +112,8 @@ func (db *DB) Merge(ctx context.Context, path, account string, hasFile func(chat
 		  AND messages.chat_jid = bm.chat_jid AND messages.msg_id = bm.msg_id`); err != nil {
 		return 0, err
 	}
-	for _, t := range snapshotTables {
+	for _, table := range snapshotTables {
+		t := table.name
 		ours, err := columns(ctx, tx, "main", t)
 		if err != nil {
 			return 0, err
