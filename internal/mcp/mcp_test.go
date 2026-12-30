@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
@@ -59,6 +60,7 @@ func TestMCP(t *testing.T) {
 		Result struct {
 			Tools []struct {
 				Name        string
+				InputSchema struct{ Properties map[string]any }
 				Annotations struct {
 					Title                         string
 					ReadOnlyHint, DestructiveHint bool
@@ -72,7 +74,7 @@ func TestMCP(t *testing.T) {
 	if len(list.Result.Tools) != ToolCount {
 		t.Errorf("%d ferramentas, ToolCount = %d", len(list.Result.Tools), ToolCount)
 	}
-	readOnly := map[string]bool{"search_messages": true, "list_chats": true, "get_messages": true, "get_media": true, "get_profile": true}
+	readOnly := map[string]bool{"search_messages": true, "list_chats": true, "get_messages": true, "get_media": true, "get_profile": true, "list_scheduled": true}
 	for _, x := range list.Result.Tools {
 		if a := x.Annotations; a.Title == "" || a.ReadOnlyHint != readOnly[x.Name] || a.DestructiveHint != (x.Name == "update_group_participants") {
 			t.Errorf("%s: anotações %+v", x.Name, a)
@@ -144,6 +146,74 @@ func TestMCP(t *testing.T) {
 			t.Errorf("%s %s: %s", c.tool, c.args, out)
 		}
 	}
+	for _, c := range []struct{ tool, args, want string }{
+		{"send_file", `{"url":"https://x.test/a.pdf"}`, "to é obrigatório"},
+		{"send_file", `{"to":"1@g.us"}`, "de um só jeito"},
+		{"send_file", `{"to":"1@g.us","url":"https://x.test/a.pdf","content_base64":"eA=="}`, "de um só jeito"},
+		{"send_file", `{"to":"1@g.us","from_chat_jid":"1@g.us"}`, "vão juntos"},
+		{"send_file", `{"to":"1@g.us","content_base64":"%%"}`, "não é um base64"},
+		{"send_file", `{"to":"1@g.us","content_base64":"eA=="}`, "nome do arquivo"},
+		{"send_file", `{"to":"1@g.us","url":"file:///etc/passwd"}`, "url inválida"},
+		{"send_file", `{"to":"1@g.us","url":"http://127.0.0.1:9200/"}`, "fora da internet pública"},
+		{"send_file", `{"to":"1@g.us","content_base64":"eA==","file_name":"a.txt"}`, `"isError":true`}, // offline
+		{"schedule_message", `{"to":"1@g.us","text":"oi"}`, "são obrigatórios"},
+		{"schedule_message", `{"to":"1@g.us","text":"oi","send_at":"2027-01-01"}`, "precisa da hora"},
+		{"schedule_message", `{"to":"1@g.us","text":"oi","send_at":"2020-01-01T09:00"}`, "no futuro"},
+		{"schedule_message", `{"to":"Ana","text":"oi","send_at":"2020-01-01T09:00"}`, "não é uma pessoa"},
+		{"cancel_scheduled", `{}`, "id é obrigatório"},
+		{"cancel_scheduled", `{"id":99}`, "não há mensagem pendente"},
+	} {
+		if out := tool(all, c.tool, c.args); !strings.Contains(out, c.want) || !strings.Contains(out, `"isError":true`) {
+			t.Errorf("%s %s: %s", c.tool, c.args, out)
+		}
+	}
+	soon := time.Now().Add(time.Hour)
+	if out := tool(all, "schedule_message", `{"to":"1@g.us","text":"parabéns","send_at":"`+soon.In(saoPaulo).Format("2006-01-02T15:04:05")+`"}`); !strings.Contains(out, tsStr(soon.Unix())) || !strings.Contains(out, "Família") {
+		t.Errorf("agendar: %s", out)
+	}
+	if out := tool(scopeRead, "list_scheduled", `{}`); !strings.Contains(out, "parabéns") || !strings.Contains(out, "pending") {
+		t.Errorf("listar agendadas: %s", out)
+	}
+	if out := tool(scopeRead, "cancel_scheduled", `{"id":1}`); !strings.Contains(out, "não concedido") {
+		t.Errorf("cancelar sem escopo: %s", out)
+	}
+
+	// No tool reaches a blocked chat, whatever its arguments are called.
+	if err := w.SetBlocked(t.Context(), "1@g.us", true); err != nil {
+		t.Fatal(err)
+	}
+	free := map[string]bool{"list_scheduled": true, "cancel_scheduled": true, "create_group": true, "list_chats": true}
+	for _, x := range list.Result.Tools {
+		named := 0
+		for _, arg := range chatArgs {
+			if _, ok := x.InputSchema.Properties[arg]; ok {
+				named++
+				if out := tool(all, x.Name, `{"`+arg+`":"1@g.us"}`); !strings.Contains(out, "bloqueou esta conversa") {
+					t.Errorf("%s com %s: %s", x.Name, arg, out)
+				}
+			}
+		}
+		if named == 0 && !free[x.Name] {
+			t.Errorf("%s: que conversa ela alcança?", x.Name)
+		}
+	}
+	for name, args := range map[string]string{
+		"list_chats": `{}`, "list_scheduled": `{}`, "search_messages": `{"query":"texto OR familia"}`,
+	} {
+		if out := tool(all, name, args); strings.Contains(out, "1@g.us") || strings.Contains(out, "isError\":true") {
+			t.Errorf("%s mostrou a conversa bloqueada: %s", name, out)
+		}
+	}
+	if out := tool(all, "search_messages", `{"after":"2020-01-01"}`); strings.Contains(out, "texto-") {
+		t.Errorf("a lista por data mostrou a conversa bloqueada: %s", out)
+	}
+	if err := w.SetBlocked(t.Context(), "1@g.us", false); err != nil {
+		t.Fatal(err)
+	}
+	if out := tool(all, "get_messages", `{"chat_jid":"1@g.us"}`); !strings.Contains(out, "texto-b") {
+		t.Errorf("liberada: %s", out)
+	}
+
 	if err := db.SetConfig(ConfigToolset, "minimal"); err != nil {
 		t.Fatal(err)
 	}

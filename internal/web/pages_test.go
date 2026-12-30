@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FernandoWahl/whatsapp-go/internal/backup"
 	"github.com/FernandoWahl/whatsapp-go/internal/mcp"
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/owner"
@@ -27,7 +28,7 @@ func TestOwnerPages(t *testing.T) {
 	}
 	ow := owner.New(db)
 	oa := oauth.NewServer(db, ow, "http://t.test")
-	web := New(db, ow, w, oa, "http://t.test")
+	web := New(db, ow, w, oa, backup.New(db, w, t.TempDir()), "http://t.test")
 	mux := http.NewServeMux()
 	web.Routes(mux)
 	mux.Handle("/mcp", oa.RequireToken(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})))

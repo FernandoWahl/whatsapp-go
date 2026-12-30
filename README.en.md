@@ -16,10 +16,11 @@ The panel and the tool descriptions are in Brazilian Portuguese.
 ## What it does
 
 - **Reads and searches** all the history WhatsApp hands over when pairing, by text or by chat name.
-- **Sends messages** and, with the full toolset, creates groups and manages participants.
+- **Sends messages**, photos and documents, and texts at a set time; and, with the full toolset, creates groups and manages participants.
 - **Opens media**: photos, stickers, PDFs and text files.
 - **Transcribes voice notes** (Portuguese) on your own server with Whisper. Search covers the text.
 - **Web panel** to pair, read conversations and control who has access.
+- **Backup from the panel**: daily copies and a password-protected file to download and restore.
 - **Built-in sign-in** (OAuth 2.0 with PKCE), with no external service.
 
 It is a single Go program with SQLite. It uses about 30 MB of memory; the optional transcription uses around 600 MB, only while it works.
@@ -83,6 +84,10 @@ After signing in, choose **com Google** under **Visão geral**. In that mode **e
 | `get_media` | Opens a photo, PDF or text file | minimal |
 | `get_profile` | Shows the photo and details of a person or group | minimal |
 | `send_message` | Sends a text message, quoting another if wanted | minimal |
+| `send_file` | Sends a photo or document | minimal |
+| `schedule_message` | Schedules a text message | minimal |
+| `list_scheduled` | Lists the scheduled messages | minimal |
+| `cancel_scheduled` | Cancels a scheduled message | minimal |
 | `react_to_message` | Reacts to a message with an emoji | minimal |
 | `create_group` | Creates a group | full |
 | `update_group_participants` | Adds, removes, promotes or demotes participants | full |
@@ -108,8 +113,9 @@ docker compose exec whatsapp-go /whatsapp-go set-password
 
 ## Your data
 
-- Everything is in the `data` volume: messages, files and the WhatsApp session. **It is not encrypted on disk**, and whoever has that volume has access to your account. Protect it and back it up.
-- What the AI reads through the connector goes to its provider.
+- Everything is in the `data` volume: messages, files and the WhatsApp session. **It is not encrypted on disk**, and whoever has that volume has access to your account. Protect it.
+- **Backup:** on the panel's Backup page, download a password-protected file with messages and media, and keep it away from the server. The daily copies stay in the volume itself and hold only messages. Restoring adds what is missing and deletes nothing. The WhatsApp session is not in the file: on a new install, pair again.
+- What the AI reads through the connector goes to its provider. To leave a chat out, open it under **Mensagens** and use **Bloquear para a IA**. This hides the chat, not the person: what they write in other groups stays visible.
 - WhatsApp deletes files from its servers after a few weeks. So the service keeps the ones from the last 31 days and the new ones: everything from direct chats, only audio and documents from groups.
 
 ## Develop
@@ -119,7 +125,7 @@ go test ./...
 DB_PATH=./data/wa.db ADDR=127.0.0.1:9200 go run .
 ```
 
-Reading PDFs needs `poppler` (`brew install poppler` or `apt install poppler-utils`). The code is in `internal/`: `wa` talks to WhatsApp, `store` keeps the data, `mcp` exposes the tools, `oauth` and `owner` handle access, and `web` and `ui` make the panel.
+Reading PDFs needs `poppler` (`brew install poppler` or `apt install poppler-utils`). The code is in `internal/`: `wa` talks to WhatsApp, `store` keeps the data, `mcp` exposes the tools, `backup` copies and restores, `oauth` and `owner` handle access, and `web` and `ui` make the panel.
 
 ## Support the project
 

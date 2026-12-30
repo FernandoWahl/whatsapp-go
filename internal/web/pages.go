@@ -8,7 +8,9 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -223,8 +225,18 @@ func (web *Web) connector(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, clientRow{c.ID, c.Name, c.Host, strings.Join(c.Permissions, ", "),
 			ago(time.Since(time.Unix(c.LastSeen, 0)))})
 	}
+	blocked, err := web.wa.Blocked(r.Context())
+	if err != nil {
+		fail(w, "ler as conversas bloqueadas", err)
+		return
+	}
+	chats := make([]chatRow, 0, len(blocked))
+	for _, jid := range blocked {
+		chats = append(chats, chatRow{JID: jid, Name: web.wa.ChatName(r.Context(), jid)})
+	}
 	render(w, connectorTmpl, map[string]any{
-		"URL": web.issuer + "/mcp", "Clients": rows, "Public": strings.HasPrefix(web.issuer, "https://"),
+		"Blocked": chats,
+		"URL":     web.issuer + "/mcp", "Clients": rows, "Public": strings.HasPrefix(web.issuer, "https://"),
 	})
 }
 
@@ -295,7 +307,7 @@ const pageSize = 60
 type chatRow struct {
 	JID, Name, Preview, When, Initial string
 	Color                             int
-	Active, Favorite                  bool
+	Active, Favorite, Blocked         bool
 	At                                int64  // set on search hits: opens the chat at that point
 	MsgID                             string // likewise
 }
@@ -342,10 +354,16 @@ func (web *Web) messages(w http.ResponseWriter, r *http.Request) {
 		fail(w, "listar conversas", err)
 		return
 	}
+	blocked, err := web.wa.BlockedAddresses(ctx)
+	if err != nil {
+		fail(w, "ler as conversas bloqueadas", err)
+		return
+	}
 	var rows, hits []chatRow
 	for _, h := range chats {
 		c := row(h.ChatJID, h.Name, h.LastText, h.LastTS)
 		c.Active, c.Favorite = h.ChatJID == cur && hit == "", h.Favorite
+		c.Blocked = slices.Contains(blocked, h.ChatJID)
 		rows = append(rows, c)
 	}
 	if q != "" && !fav {
@@ -362,7 +380,7 @@ func (web *Web) messages(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data := map[string]any{"Q": q, "Rows": rows, "Hits": hits, "Fav": fav, "Total": thousands(total), "Cur": cur}
+	data := map[string]any{"Q": q, "Rows": rows, "Hits": hits, "Fav": fav, "Total": thousands(total), "Cur": cur, "Blocked": slices.Contains(blocked, cur)}
 	if cur != "" {
 		msgs, older, newer, err := web.db.MessagesAround(cur, at, pageSize)
 		if err != nil {
@@ -418,6 +436,67 @@ func (web *Web) bubbles(ctx context.Context, msgs []store.Message, group bool, h
 		out = append(out, b)
 	}
 	return out
+}
+
+// blockChat hides a chat from the AI or shows it again.
+func (web *Web) blockChat(w http.ResponseWriter, r *http.Request) {
+	chat := r.PostFormValue("chat")
+	if chat == "" {
+		http.Error(w, "conversa não informada", http.StatusBadRequest)
+		return
+	}
+	if err := web.wa.SetBlocked(r.Context(), chat, r.PostFormValue("block") == "1"); err != nil {
+		fail(w, "alterar o bloqueio", err)
+		return
+	}
+	next := "/messages?chat=" + url.QueryEscape(chat)
+	if r.PostFormValue("back") == "connector" {
+		next = "/connector"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// --- scheduled ---------------------------------------------------------------
+
+type scheduledRow struct {
+	ID                             int64
+	Name, Text, When, State, Error string
+	Pending, Failed                bool
+}
+
+func (web *Web) scheduled(w http.ResponseWriter, r *http.Request) {
+	list, err := web.db.ListScheduled(time.Now().AddDate(0, 0, -30).Unix())
+	if err != nil {
+		fail(w, "listar as mensagens agendadas", err)
+		return
+	}
+	var pending, done []scheduledRow
+	for _, m := range list {
+		row := scheduledRow{
+			ID: m.ID, Name: web.wa.ChatName(r.Context(), m.ChatJID), Text: m.Text, Error: m.Error,
+			When: time.Unix(m.SendAt, 0).In(saoPaulo).Format("02/01/2006 15:04"), Failed: m.State == store.Failed,
+			State: map[string]string{store.Sent: "Enviada", store.Failed: "Não enviada", store.Canceled: "Cancelada"}[m.State],
+		}
+		if m.State == store.Pending {
+			pending = append(pending, row)
+		} else {
+			done = append(done, row)
+		}
+	}
+	render(w, scheduledTmpl, map[string]any{"Pending": pending, "Done": done})
+}
+
+func (web *Web) cancelScheduled(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "mensagem inválida", http.StatusBadRequest)
+		return
+	}
+	if _, err := web.db.CancelScheduled(id); err != nil { // when too late, the list shows it
+		fail(w, "cancelar a mensagem", err)
+		return
+	}
+	http.Redirect(w, r, "/scheduled", http.StatusSeeOther)
 }
 
 // --- formatting --------------------------------------------------------------

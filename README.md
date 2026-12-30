@@ -14,10 +14,11 @@
 ## O que faz
 
 - **Lê e busca** em todo o histórico que o WhatsApp entrega ao parear, pelo texto ou pelo nome da conversa.
-- **Envia mensagens** e, no conjunto completo, cria grupos e gerencia participantes.
+- **Envia mensagens**, fotos e documentos, na hora, e textos no horário marcado; e, no conjunto completo, cria grupos e gerencia participantes.
 - **Abre mídias**: fotos, figurinhas, PDFs e arquivos de texto.
 - **Transcreve áudios** no próprio servidor, com o Whisper. O texto entra na busca.
 - **Painel web** para parear, ler as conversas e controlar quem tem acesso.
+- **Backup pelo painel**: cópias diárias e um arquivo protegido por senha para baixar e restaurar.
 - **Login embutido** (OAuth 2.0 com PKCE), sem serviço externo.
 
 É um único programa em Go com SQLite. Em uso, ocupa cerca de 30 MB de memória; a transcrição, que é opcional, usa perto de 600 MB só enquanto trabalha.
@@ -81,6 +82,10 @@ Depois do login, escolha **com Google** na **Visão geral**. Nesse modo, **todos
 | `get_media` | Abre foto, PDF ou arquivo de texto | mínimo |
 | `get_profile` | Mostra foto e dados de uma pessoa ou grupo | mínimo |
 | `send_message` | Envia uma mensagem de texto, citando outra se quiser | mínimo |
+| `send_file` | Envia uma foto ou documento | mínimo |
+| `schedule_message` | Agenda uma mensagem de texto | mínimo |
+| `list_scheduled` | Lista as mensagens agendadas | mínimo |
+| `cancel_scheduled` | Cancela uma mensagem agendada | mínimo |
 | `react_to_message` | Reage a uma mensagem com um emoji | mínimo |
 | `create_group` | Cria um grupo | completo |
 | `update_group_participants` | Adiciona, remove, promove ou rebaixa participantes | completo |
@@ -106,8 +111,9 @@ docker compose exec whatsapp-go /whatsapp-go set-password
 
 ## Seus dados
 
-- Tudo fica no volume `data`: mensagens, arquivos e a sessão do WhatsApp. **Não há criptografia em disco**, e quem tiver esse volume tem acesso à sua conta. Proteja-o e faça backup.
-- O que a IA lê pelo conector vai para o provedor dela.
+- Tudo fica no volume `data`: mensagens, arquivos e a sessão do WhatsApp. **Não há criptografia em disco**, e quem tiver esse volume tem acesso à sua conta. Proteja-o.
+- **Backup:** na página Backup do painel, baixe um arquivo com mensagens e mídias, protegido por senha, e guarde-o fora do servidor. As cópias diárias ficam no próprio volume e só têm as mensagens. Restaurar acrescenta o que falta, sem apagar nada. A conexão com o WhatsApp não vai no arquivo: em uma instalação nova, pareie de novo.
+- O que a IA lê pelo conector vai para o provedor dela. Para deixar uma conversa de fora, abra-a em **Mensagens** e use **Bloquear para a IA**. O bloqueio é da conversa, não da pessoa: o que ela escreve em grupos liberados continua visível.
 - O WhatsApp apaga os arquivos do servidor dele depois de algumas semanas. Por isso o serviço guarda os dos últimos 31 dias e os novos: tudo das conversas diretas, só áudios e documentos dos grupos.
 
 ## Desenvolver
@@ -117,7 +123,7 @@ go test ./...
 DB_PATH=./data/wa.db ADDR=127.0.0.1:9200 go run .
 ```
 
-A leitura de PDFs usa o `poppler` (`brew install poppler` ou `apt install poppler-utils`). O código está em `internal/`: `wa` fala com o WhatsApp, `store` guarda, `mcp` expõe as ferramentas, `oauth` e `owner` cuidam do acesso, e `web` e `ui` fazem o painel.
+A leitura de PDFs usa o `poppler` (`brew install poppler` ou `apt install poppler-utils`). O código está em `internal/`: `wa` fala com o WhatsApp, `store` guarda, `mcp` expõe as ferramentas, `backup` copia e restaura, `oauth` e `owner` cuidam do acesso, e `web` e `ui` fazem o painel.
 
 ## Apoie o projeto
 

@@ -132,6 +132,7 @@ var pairTmpl = tmpl("pair", ui.Doc("Pareamento", `
  </div>
  <div class="r">
   <div class="qr"><img id="qr" src="/pair.png" alt="Código QR para parear o WhatsApp"></div>
+  <a href="/backup">Restaurar um backup</a>
   <a href="/">Voltar ao painel</a>
  </div>
 </div>
@@ -179,14 +180,19 @@ var connectorTmpl = tmpl("connector", ui.Page("Conector e OAuth", "/connector", 
   <form method="post" action="/connector/revoke" onsubmit="return confirm('Revogar o acesso deste cliente?')"><input type="hidden" name="client_id" value="{{.ID}}"><button class="sm bad">Revogar</button></form></div>
  {{else}}<div class="row"><div class="d">Nenhum cliente autorizado ainda. Ele aparece aqui depois que você aprovar o acesso.</div></div>{{end}}
 </div>
+<div class="card rows">
+ <div class="row"><div><b>Conversas bloqueadas para a IA</b><div class="d">Nenhum cliente lê, encontra ou responde estas conversas. Para bloquear, abra a conversa em <a class="lk" href="/messages">Mensagens</a>.</div></div><span class="tag{{if not .Blocked}} off{{end}}">{{len .Blocked}}</span></div>
+ {{range .Blocked}}<div class="row"><b>{{.Name}}</b>
+  <form method="post" action="/messages/block"><input type="hidden" name="chat" value="{{.JID}}"><input type="hidden" name="back" value="connector"><button class="sm" name="block" value="0" aria-label="Liberar {{.Name}}">Liberar</button></form></div>{{end}}
+</div>
 <script>
 document.getElementById('copy').onclick=async e=>{const u=document.getElementById('url');
  try{await navigator.clipboard.writeText(u.textContent);e.target.textContent='Copiado'}
  catch(_){getSelection().selectAllChildren(u);e.target.textContent='Selecionado: use ⌘C'}}
 </script>`))
 
-const rowBody = `<div class="av c{{.Color}}" aria-hidden="true">{{.Initial}}</div>
-   <div class="t"><div class="n"><span>{{if .Favorite}}<span class="fav" title="Favorita" role="img" aria-label="Favorita">★</span> {{end}}{{.Name}}</span><time>{{.When}}</time></div><div class="p">{{.Preview}}</div></div>`
+var rowBody = `<div class="av c{{.Color}}" aria-hidden="true">{{.Initial}}</div>
+   <div class="t"><div class="n"><span>{{if .Favorite}}<span class="fav" title="Favorita" role="img" aria-label="Favorita">★</span> {{end}}{{if .Blocked}}<span class="lock" title="Bloqueada para a IA" role="img" aria-label="Bloqueada para a IA">` + ui.Icon("lock", "12") + `</span> {{end}}{{.Name}}</span><time>{{.When}}</time></div><div class="p">{{.Preview}}</div></div>`
 
 var messagesTmpl = tmpl("messages", ui.Page("Mensagens", "/messages", `
 <div class="head"><h1>Mensagens</h1></div>
@@ -204,7 +210,7 @@ var messagesTmpl = tmpl("messages", ui.Page("Mensagens", "/messages", `
  </div>
  <div class="conv">
  {{if .Cur}}
-  <div class="h"><span>{{.Name}}</span><a href="/messages?q={{.Q}}{{if .Fav}}&amp;fav=1{{end}}">Fechar</a></div>
+  <div class="h"><span>{{.Name}}</span><form method="post" action="/messages/block"><input type="hidden" name="chat" value="{{.Cur}}">{{if .Blocked}}<button name="block" value="0" title="A IA não lê nem responde esta conversa">`+ui.Icon("lock", "13")+`Liberar para a IA</button>{{else}}<button name="block" value="1" title="A IA deixa de ler e responder esta conversa">Bloquear para a IA</button>{{end}}</form><a href="/messages?q={{.Q}}{{if .Fav}}&amp;fav=1{{end}}">Fechar</a></div>
   <div class="msgs" id="msgs" tabindex="0" aria-label="Conversa">
   {{if .Older}}<a class="older" href="/messages?chat={{.Cur}}&amp;q={{.Q}}&amp;at={{.Older}}{{if .Fav}}&amp;fav=1{{end}}">Ver mensagens anteriores</a>{{end}}
   {{range .Msgs}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}<div class="m{{if .Mine}} me{{end}}{{if .Hit}} hit{{end}}">{{if .Who}}<span class="f">{{.Who}}</span>{{end}}{{if .Quote}}<span class="q">{{if .QuoteWho}}<b>{{.QuoteWho}}</b>{{end}}{{.Quote}}</span>{{end}}{{$src := printf "/media?chat=%s&m=%s" (urlquery $.Cur) (urlquery .ID)}}{{if or (eq .Media "foto") (eq .Media "figurinha")}}<a class="pic" href="{{$src}}" target="_blank"><img loading="lazy" src="{{$src}}" alt="{{.Media}}" onerror="this.replaceWith('['+this.alt+' indisponível]')"></a>{{else if eq .Media "áudio"}}<div class="au" data-bars="{{.Bars}}"><button type="button" class="pl" aria-label="Reproduzir"></button><input type="range" min="0" max="{{or .Seconds 1}}" step="0.1" value="0" aria-label="Posição no áudio"><span class="t">{{.Length}}</span><button type="button" class="sp" aria-label="Velocidade">1×</button><audio preload="none" src="{{$src}}"></audio></div>{{end}}{{.Text}}{{if or (eq .Media "documento") (eq .Media "vídeo")}} <a class="open" href="{{$src}}" target="_blank">Abrir</a>{{end}}<time>{{if .Deleted}}apagada · {{end}}{{if .By}}transcrito por {{.By}} · {{end}}{{.Time}}</time></div>
@@ -238,3 +244,101 @@ var messagesTmpl = tmpl("messages", ui.Page("Mensagens", "/messages", `
  {{else}}<div class="empty">Escolha uma conversa ou busque por uma palavra.</div>{{end}}
  </div>
 </div>`))
+
+var scheduledTmpl = tmpl("scheduled", ui.Page("Agendadas", "/scheduled", `
+<div class="head"><div><h1>Agendadas</h1><p class="sub">Mensagens que o serviço envia sozinho no horário marcado</p></div></div>
+<div class="card rows">
+ <div class="row"><b>Vão sair</b><span class="tag{{if not .Pending}} off{{end}}">{{len .Pending}}</span></div>
+ {{range .Pending}}<div class="row"><div><b>{{.Name}}</b><div class="d">{{.When}}</div><div class="tx">{{.Text}}</div></div>
+  <form method="post" action="/scheduled/cancel" onsubmit="return confirm('Cancelar esta mensagem? Ela não será enviada.')"><input type="hidden" name="id" value="{{.ID}}"><button class="sm bad" aria-label="Cancelar a mensagem para {{.Name}}, {{.When}}">Cancelar</button></form></div>
+ {{else}}<div class="row"><div class="d">Nada agendado. Peça à IA, por exemplo: “manda parabéns para a Ana amanhã às 9h”.</div></div>{{end}}
+</div>
+{{if .Done}}<div class="card rows">
+ <div class="row"><b>Últimos 30 dias</b></div>
+ {{range .Done}}<div class="row"><div><b>{{.Name}}</b><div class="d">{{.When}}{{if .Error}} · {{.Error}}{{end}}</div><div class="tx">{{.Text}}</div></div><span class="tag{{if .Failed}} bad{{else if ne .State "Enviada"}} off{{end}}">{{.State}}</span></div>{{end}}
+</div>{{end}}
+<p class="sub">Se o serviço estiver desligado no horário, a mensagem ainda sai com até 1 hora de atraso. Depois disso, não é enviada.</p>`))
+
+var backupTmpl = tmpl("backup", ui.Page("Backup", "/backup", `
+<div class="head"><div><h1>Backup</h1><p class="sub">Guarde e recupere suas mensagens</p></div></div>
+<div class="note" id="job" role="status" hidden></div>
+<div class="card rows">
+ <div class="row"><div><b>Baixar backup</b><div class="d">Mensagens, fotos, áudios e documentos em um arquivo protegido por senha. Guarde-o fora deste computador.<br>{{if .Last}}Último download {{.Last}}{{else}}Nenhum backup baixado ainda{{end}}</div></div>
+  <button class="sm" type="button" data-open="dl">Baixar</button></div>
+ <div class="row"><div><b>Restaurar de um arquivo</b><div class="d">Acrescenta o que estiver faltando. Nada do que já está aqui é apagado.</div></div>
+  <button class="sm" type="button" data-open="rs">Restaurar</button></div>
+</div>
+{{if .Remind}}<div class="note">{{if .Last}}Seu último backup baixado tem mais de 30 dias.{{else}}Você ainda não baixou um backup.{{end}} As cópias automáticas ficam neste mesmo servidor: se ele se perder, elas se perdem junto.</div>{{end}}
+<div class="card rows">
+ <div class="row"><div><b>Cópias automáticas</b><div class="d">Uma por dia, guardando as últimas 7. Só as mensagens, sem fotos e outros arquivos.</div></div>
+  <form class="seg" method="post" action="/settings/backup">
+   <button name="auto" value="on" aria-pressed="{{.Auto}}">ligadas</button>
+   <button name="auto" value="off" aria-pressed="{{not .Auto}}">desligadas</button>
+  </form></div>
+ {{if .AutoError}}<div class="row"><div class="err" role="alert" style="margin:0">A última cópia falhou: {{.AutoError}}</div></div>{{end}}
+ {{range .Copies}}<div class="row"><div><b>{{.When}}</b><div class="d">{{.Size}}</div></div>
+  <div class="acts"><button class="sm" type="button" data-open="dl" data-copy="{{.ID}}" data-when="{{.When}}" aria-label="Baixar a cópia de {{.When}}">Baixar</button>
+  <button class="sm" type="button" data-open="rs" data-copy="{{.ID}}" data-when="{{.When}}" aria-label="Restaurar a cópia de {{.When}}">Restaurar</button></div></div>
+ {{else}}<div class="row"><div class="d">Nenhuma cópia ainda.{{if .Auto}} A primeira é feita até uma hora depois de chegarem mensagens.{{end}}</div></div>{{end}}
+</div>
+<p class="sub">O backup não leva a conexão com o WhatsApp, a senha do painel nem os acessos da IA. Em uma instalação nova, crie a senha, restaure o arquivo e pareie de novo.</p>
+
+<dialog id="dl" aria-labelledby="dlt"><form method="post" action="/backup/download">
+ <h2 id="dlt">Baixar backup</h2><p class="sub" data-when></p>
+ <input type="hidden" name="copy">
+ <label class="fl" for="p1">Crie uma senha para o arquivo</label>
+ <input id="p1" type="password" name="password" required minlength="{{.Min}}" autocomplete="new-password" placeholder="mínimo {{.Min}} caracteres">
+ <label class="fl" for="p2">Repita a senha</label>
+ <input id="p2" type="password" name="password2" required autocomplete="new-password">
+ <p class="sub">Sem esta senha, o arquivo não abre. Ela não pode ser recuperada.</p>
+ <div class="line"><button class="sm" type="button" data-close>Cancelar</button><button class="sm go">Baixar</button></div>
+</form></dialog>
+
+<dialog id="rs" aria-labelledby="rst"><form method="post" action="/backup/restore">
+ <h2 id="rst">Restaurar backup</h2><p class="sub" data-when></p>
+ <input type="hidden" name="copy">
+ <div data-file><label class="fl" for="f">Arquivo de backup</label>
+ <input id="f" type="file" accept=".age" required>
+ <label class="fl" for="p3">Senha do arquivo</label>
+ <input id="p3" type="password" name="password" required autocomplete="off"></div>
+ <label class="fl" for="p4">Senha do painel</label>
+ <input id="p4" type="password" name="owner" required autocomplete="current-password">
+ <div class="err" role="alert" hidden></div>
+ <div class="line"><button class="sm" type="button" data-close>Cancelar</button><button class="sm go">Restaurar</button></div>
+</form></dialog>
+<script>
+const $=id=>document.getElementById(id),job=$('job'),dl=$('dl'),rs=$('rs'),part={{.Part}};
+const say=t=>{job.hidden=false;job.textContent=t};
+document.querySelectorAll('[data-open]').forEach(b=>{b.onclick=()=>{
+ const d=$(b.dataset.open),copy=b.dataset.copy||'';
+ d.querySelector('form').reset();d.querySelector('[name=copy]').value=copy;
+ d.querySelector('p[data-when]').textContent=copy?'Cópia de '+b.dataset.when+', só as mensagens':'';
+ const file=d.querySelector('[data-file]');
+ if(file){file.hidden=!!copy;file.querySelectorAll('input').forEach(i=>{i.disabled=!!copy});d.querySelector('.err').hidden=true}
+ d.showModal()}});
+document.querySelectorAll('[data-close]').forEach(b=>{b.onclick=()=>b.closest('dialog').close()});
+const same=()=>$('p2').setCustomValidity($('p1').value===$('p2').value?'':'As senhas não são iguais.');
+$('p1').oninput=$('p2').oninput=same;
+dl.querySelector('form').onsubmit=()=>{setTimeout(()=>dl.close());say('Preparando o arquivo. O download começa em instantes.')};
+let sent; // stays on the server when only the password was wrong
+async function ask(url,opt){const r=await fetch(url,opt);if(r.redirected){location.href='/login';throw new Error('sessão encerrada')}
+ if(!r.ok)throw new Error((await r.text()).trim()||'erro '+r.status);return r}
+async function watch(started){for(;;){
+ const s=await(await ask('/backup/job')).json();
+ if(!s.Running){if(s.Text)say(s.Text);if(started&&!s.Failed)sent=null;return}
+ say('Restaurando. Pode levar alguns minutos; não desligue o serviço.');
+ await new Promise(r=>setTimeout(r,1000))}}
+rs.querySelector('form').onsubmit=async e=>{e.preventDefault();
+ const fm=e.target,go=fm.querySelector('.go'),err=fm.querySelector('.err'),data=new URLSearchParams(new FormData(fm)),file=$('f').files[0],key=file&&[file.name,file.size,file.lastModified].join();
+ err.hidden=true;go.disabled=true;
+ try{
+  if(!data.get('copy')&&sent!==key){
+   for(let at=0;at<file.size;at+=part){go.textContent='Enviando '+Math.floor(at/file.size*100)+'%';
+    await ask('/backup/upload?offset='+at,{method:'POST',body:file.slice(at,at+part)})}
+   sent=key}
+  await ask('/backup/restore',{method:'POST',body:data});
+  rs.close();await watch(true);
+ }catch(x){if(rs.open){err.hidden=false;err.textContent=x.message}else say('Sem resposta do serviço. Recarregue a página para ver o resultado.')}
+ finally{go.disabled=false;go.textContent='Restaurar'}};
+watch().catch(()=>{});
+</script>`))

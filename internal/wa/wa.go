@@ -61,6 +61,7 @@ type WA struct {
 type whatsApp interface {
 	Download(ctx context.Context, msg whatsmeow.DownloadableMessage) ([]byte, error)
 	SendMediaRetryReceipt(ctx context.Context, message *types.MessageInfo, mediaKey []byte) error
+	Upload(ctx context.Context, data []byte, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	SendMessage(ctx context.Context, to types.JID, message *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error)
 	CreateGroup(ctx context.Context, req whatsmeow.ReqCreateGroup) (*types.GroupInfo, error)
 	UpdateGroupParticipants(ctx context.Context, group types.JID, participants []types.JID, change whatsmeow.ParticipantChange) ([]types.GroupParticipant, error)
@@ -596,9 +597,9 @@ type Chat struct {
 // every word of q or whose number contains it. An empty q matches all. Named chats
 // and favorites are included even without stored messages, after the others;
 // onlyFavorites leaves out everything else, and waiting all but the people and
-// groups whose last message is not the owner's. Status updates, channels and communities
-// are never listed.
-func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting bool, limit int) ([]Chat, error) {
+// groups whose last message is not the owner's. Status updates, channels, communities
+// and the chats in exclude are never listed.
+func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting bool, limit int, exclude ...string) ([]Chat, error) {
 	chats, err := w.db.ListChats(10000)
 	if err != nil {
 		return nil, err
@@ -611,6 +612,7 @@ func (w *WA) FindChats(ctx context.Context, q string, onlyFavorites, waiting boo
 	if err != nil {
 		return nil, err
 	}
+	hidden = append(hidden, exclude...)
 	favorite := map[string]bool{}
 	for _, f := range favs {
 		favorite[w.sameChat(ctx, f)] = true
@@ -741,7 +743,12 @@ func (w *WA) SendText(ctx context.Context, to, text, replyTo string) (string, er
 		}
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text), ContextInfo: quote}}
 	}
-	resp, err := w.remote().SendMessage(ctx, jid, msg)
+	return w.send(ctx, jid, msg, "")
+}
+
+// send delivers and stores a message under id, or a new one when it is empty.
+func (w *WA) send(ctx context.Context, jid types.JID, msg *waE2E.Message, id string) (string, error) {
+	resp, err := w.remote().SendMessage(ctx, jid, msg, whatsmeow.SendRequestExtra{ID: id})
 	if err != nil {
 		return "", err
 	}

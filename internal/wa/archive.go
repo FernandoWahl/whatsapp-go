@@ -39,9 +39,14 @@ func keeps(chat, kind string) bool {
 	return false // status updates and channels
 }
 
-func (w *WA) mediaPath(chat, id string) string {
+// MediaName is the name in MediaDir of the file of a message.
+func MediaName(chat, id string) string {
 	sum := sha256.Sum256([]byte(chat + "\n" + id))
-	return filepath.Join(w.MediaDir, hex.EncodeToString(sum[:]))
+	return hex.EncodeToString(sum[:])
+}
+
+func (w *WA) mediaPath(chat, id string) string {
+	return filepath.Join(w.MediaDir, MediaName(chat, id))
 }
 
 // archive writes a file whole or not at all.

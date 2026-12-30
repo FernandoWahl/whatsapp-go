@@ -99,6 +99,25 @@ CREATE TABLE IF NOT EXISTS chat_names (
   name TEXT NOT NULL
 );
 
+-- Chats the owner hid from the AI.
+CREATE TABLE IF NOT EXISTS blocked_chats (
+  chat_jid TEXT PRIMARY KEY
+);
+
+-- Text messages to send later. msg_id is set beforehand, so that trying again
+-- cannot deliver twice.
+CREATE TABLE IF NOT EXISTS scheduled (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  account  TEXT NOT NULL,             -- number it was scheduled from
+  chat_jid TEXT NOT NULL,
+  text     TEXT NOT NULL,
+  send_at  INTEGER NOT NULL,
+  msg_id   TEXT NOT NULL,
+  state    TEXT NOT NULL DEFAULT 'pending', -- pending | sent | failed | canceled
+  error    TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+
 -- FTS5 index over message text (external-content table backed by messages).
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
   USING fts5(text, content='messages', content_rowid='rowid');

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"math"
 	"slices"
 	"strings"
@@ -68,7 +69,14 @@ func (db *DB) GetMessage(chatJID, msgID string) (Message, error) {
 // Filter narrows a search; zero fields do not filter.
 type Filter struct {
 	ChatJID       string
-	After, Before int64 // After is inclusive, Before is exclusive
+	After, Before int64    // After is inclusive, Before is exclusive
+	Exclude       []string // chats left out
+}
+
+// excluded lists Exclude as JSON, for json_each.
+func (f Filter) excluded() (string, error) {
+	b, err := json.Marshal(append([]string{}, f.Exclude...)) // never null, which would match nothing
+	return string(b), err
 }
 
 // SearchMessages runs an FTS5 query over message text, newest first. Text that
@@ -92,13 +100,17 @@ const notUpdates = `chat_jid <> 'status@broadcast' AND chat_jid NOT LIKE '%@news
 
 // listMessages lists every message, or the ones of the chat in f.
 func (db *DB) listMessages(f Filter, limit int) ([]Message, error) {
-	const where = `(?1 = '' AND ` + notUpdates + ` OR chat_jid = ?1) AND ts >= ?2 AND ts < ?3`
+	skip, err := f.excluded()
+	if err != nil {
+		return nil, err
+	}
+	const where = `(?1 = '' AND ` + notUpdates + ` OR chat_jid = ?1) AND ts >= ?2 AND ts < ?3 AND chat_jid NOT IN (SELECT value FROM json_each(?5))`
 	rows, err := db.Query(
 		`SELECT `+messageCols+`
 		 FROM messages m WHERE `+where+` AND ts >= COALESCE(
 			(SELECT ts FROM messages WHERE `+where+` ORDER BY ts DESC LIMIT 1 OFFSET ?4), ts)
 		 ORDER BY ts DESC, rowid DESC`,
-		f.ChatJID, f.After, orMax(f.Before), limit-1)
+		f.ChatJID, f.After, orMax(f.Before), limit-1, skip)
 	if err != nil {
 		return nil, err
 	}
@@ -114,14 +126,19 @@ func quoteFTS(q string) string {
 }
 
 func (db *DB) searchFTS(query string, f Filter, limit int) ([]Message, error) {
+	skip, err := f.excluded()
+	if err != nil {
+		return nil, err
+	}
 	rows, err := db.Query(
 		`SELECT `+messageCols+`
 		 FROM (SELECT m.rowid AS id, RANK() OVER (ORDER BY m.ts DESC) AS pos
 		       FROM messages_fts f JOIN messages m ON m.rowid = f.rowid
-		       WHERE messages_fts MATCH ? AND (? = '' AND `+notUpdates+` OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?) h
+		       WHERE messages_fts MATCH ? AND (? = '' AND `+notUpdates+` OR m.chat_jid = ?) AND m.ts >= ? AND m.ts < ?
+		         AND m.chat_jid NOT IN (SELECT value FROM json_each(?))) h
 		 JOIN messages m ON m.rowid = h.id
 		 WHERE h.pos <= ? ORDER BY m.ts DESC, m.rowid DESC`,
-		query, f.ChatJID, f.ChatJID, f.After, orMax(f.Before), limit)
+		query, f.ChatJID, f.ChatJID, f.After, orMax(f.Before), skip, limit)
 	if err != nil {
 		return nil, err
 	}

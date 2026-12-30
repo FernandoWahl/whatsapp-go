@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/FernandoWahl/whatsapp-go/internal/backup"
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/owner"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
@@ -42,7 +43,7 @@ func newPanel(t *testing.T) panel {
 		t.Fatal(err)
 	}
 	ow := owner.New(db)
-	web := New(db, ow, w, oauth.NewServer(db, ow, "https://t.test"), "https://t.test")
+	web := New(db, ow, w, oauth.NewServer(db, ow, "https://t.test"), backup.New(db, w, t.TempDir()), "https://t.test")
 	mux := http.NewServeMux()
 	web.Routes(mux)
 	session := &http.Cookie{Name: cookieName, Value: web.mustSign(t, time.Now().Add(time.Hour))}

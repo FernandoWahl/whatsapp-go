@@ -19,6 +19,7 @@ import (
 
 	_ "time/tzdata" // embed the timezone DB so any base image has America/Sao_Paulo
 
+	"github.com/FernandoWahl/whatsapp-go/internal/backup"
 	"github.com/FernandoWahl/whatsapp-go/internal/mcp"
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/owner"
@@ -62,11 +63,15 @@ func main() {
 	waClient.TranscriberURL = strings.TrimRight(env("TRANSCRIBER_URL", ""), "/")
 	go waClient.RunArchive(bg)
 	go waClient.RunTranscription(bg)
+	go waClient.RunSchedule(bg)
 	if err := waClient.Start(bg); err != nil {
 		log.Printf("whatsapp start (segue servindo p/ parear): %v", err)
 	}
 
-	webUI := web.New(db, ow, waClient, oa, issuer)
+	backups := backup.New(db, waClient, filepath.Join(filepath.Dir(dbPath), "backups"))
+	go backups.Run(bg)
+
+	webUI := web.New(db, ow, waClient, oa, backups, issuer)
 	oa.LoggedIn = webUI.LoggedIn
 	oa.KnownDevice = webUI.KnownDevice
 

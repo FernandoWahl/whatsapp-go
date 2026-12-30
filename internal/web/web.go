@@ -1,5 +1,5 @@
 // Package web serves the owner-only pages: first-run registration, login,
-// the overview, QR pairing, connector access and the message reader. Access is gated by a signed session cookie; the owner credential
+// the overview, QR pairing, connector access, the message reader, scheduled messages and backups. Access is gated by a signed session cookie; the owner credential
 // lives in package owner. The visual shell comes from package ui.
 package web
 
@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/FernandoWahl/whatsapp-go/internal/backup"
 	"github.com/FernandoWahl/whatsapp-go/internal/oauth"
 	"github.com/FernandoWahl/whatsapp-go/internal/owner"
 	"github.com/FernandoWahl/whatsapp-go/internal/store"
@@ -37,12 +38,13 @@ type Web struct {
 	owner  *owner.Owner
 	wa     *wa.WA
 	oauth  *oauth.Server
+	backup *backup.Manager
 	issuer string
 }
 
 // New returns the web handler.
-func New(db *store.DB, ow *owner.Owner, w *wa.WA, oa *oauth.Server, issuer string) *Web {
-	return &Web{db: db, owner: ow, wa: w, oauth: oa, issuer: issuer}
+func New(db *store.DB, ow *owner.Owner, w *wa.WA, oa *oauth.Server, bk *backup.Manager, issuer string) *Web {
+	return &Web{db: db, owner: ow, wa: w, oauth: oa, backup: bk, issuer: issuer}
 }
 
 func (web *Web) Routes(mux *http.ServeMux) {
@@ -61,7 +63,16 @@ func (web *Web) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/toolset", web.guard(web.setToolset))
 	mux.HandleFunc("POST /settings/transcription", web.guard(web.setTranscription))
 	mux.HandleFunc("GET /messages", web.guard(web.messages))
+	mux.HandleFunc("POST /messages/block", web.guard(web.blockChat))
+	mux.HandleFunc("GET /scheduled", web.guard(web.scheduled))
+	mux.HandleFunc("POST /scheduled/cancel", web.guard(web.cancelScheduled))
 	mux.HandleFunc("GET /media", web.guard(web.media))
+	mux.HandleFunc("GET /backup", web.guard(web.backups))
+	mux.HandleFunc("POST /backup/download", web.guard(web.downloadBackup))
+	mux.HandleFunc("POST /backup/upload", web.guard(web.uploadBackup))
+	mux.HandleFunc("POST /backup/restore", web.guard(web.restoreBackup))
+	mux.HandleFunc("GET /backup/job", web.guard(web.backupJob))
+	mux.HandleFunc("POST /settings/backup", web.guard(web.setAutoBackup))
 }
 
 // --- auth --------------------------------------------------------------------

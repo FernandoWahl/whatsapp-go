@@ -77,9 +77,17 @@ func (f *fakeWhatsApp) SendMediaRetryReceipt(_ context.Context, m *types.Message
 	return f.err
 }
 
-func (f *fakeWhatsApp) SendMessage(_ context.Context, to types.JID, m *waE2E.Message, _ ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
+func (f *fakeWhatsApp) Upload(_ context.Context, data []byte, _ whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	return whatsmeow.UploadResponse{DirectPath: "/enviado", FileLength: uint64(len(data))}, f.err
+}
+
+func (f *fakeWhatsApp) SendMessage(_ context.Context, to types.JID, m *waE2E.Message, extra ...whatsmeow.SendRequestExtra) (whatsmeow.SendResponse, error) {
 	f.sent, f.last = append(f.sent, to.String()+" "+m.GetConversation()), m
-	return whatsmeow.SendResponse{ID: "S1", Timestamp: time.Unix(100, 0)}, f.err
+	id := "S1"
+	if len(extra) > 0 && extra[0].ID != "" {
+		id = extra[0].ID
+	}
+	return whatsmeow.SendResponse{ID: id, Timestamp: time.Unix(100, 0)}, f.err
 }
 
 func (f *fakeWhatsApp) CreateGroup(_ context.Context, r whatsmeow.ReqCreateGroup) (*types.GroupInfo, error) {

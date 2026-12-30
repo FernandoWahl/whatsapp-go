@@ -813,7 +813,7 @@ type consentData struct {
 
 var permissions = map[string]permission{
 	"whatsapp:read":  {template.HTML(ui.Icon("search", "20")), "Ler e buscar mensagens", "conversas, contatos e histórico"},
-	"whatsapp:send":  {template.HTML(ui.Icon("send", "20")), "Enviar mensagens", "texto, em seu nome"},
+	"whatsapp:send":  {template.HTML(ui.Icon("send", "20")), "Enviar mensagens", "textos e arquivos, na hora ou agendados, em seu nome"},
 	"whatsapp:admin": {template.HTML(ui.Icon("group", "20")), "Criar e gerenciar grupos", "criar grupos e ajustar participantes"},
 }
 

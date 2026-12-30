@@ -3,6 +3,20 @@
 Versions follow [semver](https://semver.org). While below 1.0, a new minor
 version may change behavior or configuration.
 
+## 0.6.0 - 2026-12-29
+
+- New Backup page: download messages and files as one password-protected file, and
+  restore it here or on another computer. Restoring only adds what is missing.
+  The file carries neither the WhatsApp session nor passwords or accesses
+- Daily copies of the messages, on by default, keeping the last 7. They stay in the
+  `data` volume, so they do not replace a downloaded backup
+- New tool `send_file`: sends a photo or document from a public address, from its
+  content or from a file received in another message
+- Scheduled messages: new tools `schedule_message`, `list_scheduled` and
+  `cancel_scheduled`, and a page to follow and cancel them
+- Chats can be hidden from the AI in the panel: it neither lists, finds, reads nor
+  answers them
+
 ## 0.5.2 - 2026-12-29
 
 - Ready-made Docker images for Intel/AMD and ARM; `compose.yaml` now downloads the
